@@ -4,7 +4,8 @@ import (
 	"flag"
 	"testing"
 
-	"github.com/sashabaranov/go-openai"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	clients "github.com/yincongcyincong/MuseBot/mcpclient"
 )
 
 func TestApplyParsedToolsFlags(t *testing.T) {
@@ -110,46 +111,31 @@ func TestEnvToolsConfDefaultsMissingFileRoot(t *testing.T) {
 
 func TestRebuildChatToolSetsIsIdempotent(t *testing.T) {
 	oldUseTools := BaseConfInfo.UseTools
-	oldDeepseekTools := DeepseekTools
-	oldVolTools := VolTools
-	oldOpenAITools := OpenAITools
-	oldGeminiTools := GeminiTools
+	old := chatTools.Load()
 	BaseConfInfo.UseTools = true
 	defer func() {
 		BaseConfInfo.UseTools = oldUseTools
-		DeepseekTools = oldDeepseekTools
-		VolTools = oldVolTools
-		OpenAITools = oldOpenAITools
-		GeminiTools = oldGeminiTools
+		chatTools.Store(old)
 		TaskTools.Delete("test_mcp_server")
-		TaskTools.Delete(BuiltinWebSearchTool)
+		TaskTools.Delete("test_builtin")
 		TaskTools.Delete("test_skill")
 	}()
 
 	TaskTools.Store("test_mcp_server", &AgentInfo{
-		OpenAITools: []openai.Tool{{
-			Type:     openai.ToolTypeFunction,
-			Function: &openai.FunctionDefinition{Name: "rebuild_demo_tool"},
-		}},
+		Tools: clients.CompileTools([]*mcp.Tool{{Name: "rebuild_demo_tool"}}),
 	})
-	TaskTools.Store(BuiltinWebSearchTool, &AgentInfo{
+	TaskTools.Store("test_builtin", &AgentInfo{
 		IsBuiltin: true,
-		OpenAITools: []openai.Tool{{
-			Type:     openai.ToolTypeFunction,
-			Function: &openai.FunctionDefinition{Name: "rebuild_builtin_tool"},
-		}},
+		Tools:     clients.CompileTools([]*mcp.Tool{{Name: "rebuild_builtin_tool"}}),
 	})
 	TaskTools.Store("test_skill", &AgentInfo{
 		IsSkill: true,
-		OpenAITools: []openai.Tool{{
-			Type:     openai.ToolTypeFunction,
-			Function: &openai.FunctionDefinition{Name: "rebuild_skill_tool"},
-		}},
+		Tools:   clients.CompileTools([]*mcp.Tool{{Name: "rebuild_skill_tool"}}),
 	})
 
 	countTool := func(name string) int {
 		n := 0
-		for _, tool := range OpenAITools {
+		for _, tool := range ChatTools().OpenAITools {
 			if tool.Function != nil && tool.Function.Name == name {
 				n++
 			}
@@ -170,8 +156,16 @@ func TestRebuildChatToolSetsIsIdempotent(t *testing.T) {
 		t.Errorf("skill agent leaked into chat tools %d times, want 0", got)
 	}
 
+	before := ChatTools()
 	BaseConfInfo.UseTools = false
 	RebuildChatToolSets()
+	after := ChatTools()
+	if len(after.DeepseekTools)+len(after.OpenAITools)+len(after.VolTools)+len(after.GeminiTools) != 0 {
+		t.Fatal("disabling chat tools should clear all providers")
+	}
+	if len(before.DeepseekTools) == 0 || len(before.VolTools) == 0 || len(before.GeminiTools) == 0 || len(before.OpenAITools) == 0 {
+		t.Fatal("rebuild invalidated the prior tool snapshot")
+	}
 	if got := countTool("rebuild_demo_tool"); got != 0 {
 		t.Errorf("tools kept after UseTools disabled: %d, want 0", got)
 	}
@@ -183,7 +177,13 @@ func TestWebReadToolFollowsWebRouterProvider(t *testing.T) {
 	RegisterBuiltinTools()
 	value, _ := TaskTools.Load(BuiltinWebSearchTool)
 	searchAgent := value.(*AgentInfo)
-	names := func(info *AgentInfo) []string {
+	if !IsBuiltinTool(BuiltinWebReadTool) {
+		t.Fatal("web_read must be reserved for the built-in search agent")
+	}
+	if _, ok := TaskTools.Load(BuiltinWebReadTool); ok {
+		t.Fatal("web_read must not be a standalone agent")
+	}
+	names := func(info clients.ToolSet) []string {
 		list := make([]string, 0)
 		for _, tool := range info.OpenAITools {
 			list = append(list, tool.Function.Name)
@@ -192,21 +192,21 @@ func TestWebReadToolFollowsWebRouterProvider(t *testing.T) {
 	}
 
 	ToolsConfInfo = &ToolsConf{WebSearchProvider: " WebRouter "}
-	merged := AgentTools(searchAgent)
+	merged := searchAgent.ToolSet()
 	if got := names(merged); len(got) != 2 || got[0] != BuiltinWebSearchTool || got[1] != BuiltinWebReadTool ||
-		len(merged.DeepseekTool) != 2 || len(merged.VolTool) != 2 || len(merged.GeminiTools) != 2 {
+		len(merged.DeepseekTools) != 2 || len(merged.VolTools) != 2 || len(merged.GeminiTools) != 2 {
 		t.Fatalf("webrouter search agent tools = %v", got)
 	}
-	if len(searchAgent.OpenAITools) != 1 {
-		t.Fatal("AgentTools changed the registered agent")
+	if len(searchAgent.Tools.OpenAITools) != 1 {
+		t.Fatal("ToolSet changed the registered agent")
 	}
 	shell, _ := TaskTools.Load(BuiltinShellTool)
-	if AgentTools(shell.(*AgentInfo)) != shell.(*AgentInfo) || AgentTools(nil) != nil {
+	if len(shell.(*AgentInfo).ToolSet().OpenAITools) != 1 || len((*AgentInfo)(nil).ToolSet().OpenAITools) != 0 {
 		t.Fatal("web_read was added to another agent")
 	}
 	for _, provider := range []string{"", "default", "parallel", "sofya", "disabled"} {
 		ToolsConfInfo = &ToolsConf{WebSearchProvider: provider}
-		if got := names(AgentTools(searchAgent)); len(got) != 1 || got[0] != BuiltinWebSearchTool {
+		if got := names(searchAgent.ToolSet()); len(got) != 1 || got[0] != BuiltinWebSearchTool {
 			t.Fatalf("provider %q search agent tools = %v", provider, got)
 		}
 	}

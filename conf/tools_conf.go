@@ -13,13 +13,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cohesion-org/deepseek-go"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/sashabaranov/go-openai"
-	"github.com/volcengine/volcengine-go-sdk/service/arkruntime/model"
 	"github.com/yincongcyincong/MuseBot/logger"
 	clients "github.com/yincongcyincong/MuseBot/mcpclient"
-	"google.golang.org/genai"
+	"github.com/yincongcyincong/MuseBot/websearch"
 )
 
 const (
@@ -36,10 +33,19 @@ type AgentInfo struct {
 	IsSkill      bool   `json:"-"`
 	IsBuiltin    bool   `json:"-"`
 
-	DeepseekTool []deepseek.Tool `json:"-"`
-	VolTool      []*model.Tool   `json:"-"`
-	OpenAITools  []openai.Tool   `json:"-"`
-	GeminiTools  []*genai.Tool   `json:"-"`
+	webRouterTools *clients.ToolSet
+	Tools          clients.ToolSet `json:"-"`
+}
+
+// ToolSet returns no tools for planner steps without an assigned agent.
+func (a *AgentInfo) ToolSet() clients.ToolSet {
+	if a == nil {
+		return clients.ToolSet{}
+	}
+	if a.webRouterTools != nil && WebReadEnabled() {
+		return *a.webRouterTools
+	}
+	return a.Tools
 }
 
 type ToolsConf struct {
@@ -52,23 +58,15 @@ type ToolsConf struct {
 }
 
 var (
-	DeepseekTools = make([]deepseek.Tool, 0)
-	VolTools      = make([]*model.Tool, 0)
-	OpenAITools   = make([]openai.Tool, 0)
-	GeminiTools   = make([]*genai.Tool, 0)
+	chatTools atomic.Pointer[clients.ToolSet]
 
 	TaskTools     = sync.Map{}
 	SkillTools    = sync.Map{}
 	ToolsConfInfo = new(ToolsConf)
-
-	// webSearchAgent is the registered web_search agent; webReadAgent holds the
-	// web_read tool added to it when the webrouter provider is selected.
-	webSearchAgent atomic.Pointer[AgentInfo]
-	webReadAgent   atomic.Pointer[AgentInfo]
 )
 
 func InitToolsConf() {
-	flag.StringVar(&ToolsConfInfo.WebSearchProvider, "web_search_provider", "default", "task web search provider: default, parallel, outcrawl, specstream, keenable, sofya, webrouter, or disabled")
+	flag.StringVar(&ToolsConfInfo.WebSearchProvider, "web_search_provider", "default", "task web search provider: "+strings.Join(websearch.Providers(), ", ")+", or disabled")
 	flag.String("allowed_commands", "", "comma-separated executable allowlist")
 	flag.Int("command_timeout_sec", 60, "built-in command timeout in seconds")
 
@@ -91,30 +89,12 @@ func applyParsedToolsFlags(flags *flag.FlagSet) {
 
 func EnvToolsConf() {
 	applyToolsDefaults()
-	if provider := os.Getenv("WEB_SEARCH_PROVIDER"); provider != "" {
-		ToolsConfInfo.WebSearchProvider = provider
-	}
-	if os.Getenv("MCP_CONF_PATH") != "" {
-		*ToolsConfInfo.McpConfPath = os.Getenv("MCP_CONF_PATH")
-	}
-	if path := os.Getenv("SKILL_PATH"); path != "" {
-		*ToolsConfInfo.SkillPath = path
-	} else if path := os.Getenv("SKILLS_PATH"); path != "" {
-		// legacy plural spelling kept for compatibility
-		*ToolsConfInfo.SkillPath = path
-	}
-	if os.Getenv("ALLOWED_COMMANDS") != "" {
-		ToolsConfInfo.AllowedCommands = os.Getenv("ALLOWED_COMMANDS")
-	}
-	if os.Getenv("COMMAND_TIMEOUT_SEC") != "" {
-		timeout, err := strconv.Atoi(os.Getenv("COMMAND_TIMEOUT_SEC"))
-		if err == nil {
-			ToolsConfInfo.CommandTimeoutSec = timeout
-		}
-	}
-	if os.Getenv("FILE_ROOT_PATH") != "" {
-		*ToolsConfInfo.FileRootPath = os.Getenv("FILE_ROOT_PATH")
-	}
+	envString(&ToolsConfInfo.WebSearchProvider, "WEB_SEARCH_PROVIDER")
+	envString(ToolsConfInfo.McpConfPath, "MCP_CONF_PATH")
+	envString(ToolsConfInfo.SkillPath, "SKILL_PATH", "SKILLS_PATH")
+	envString(&ToolsConfInfo.AllowedCommands, "ALLOWED_COMMANDS")
+	envLimit(&ToolsConfInfo.CommandTimeoutSec, "COMMAND_TIMEOUT_SEC")
+	envString(ToolsConfInfo.FileRootPath, "FILE_ROOT_PATH")
 }
 
 func applyToolsDefaults() {
@@ -136,6 +116,13 @@ func stringPtr(value string) *string {
 	return &value
 }
 
+// ReloadTools rebuilds all MCP clients, built-in agents and local skills.
+func ReloadTools() {
+	clients.ClearAllMCPClient()
+	TaskTools.Clear()
+	InitTools()
+}
+
 func InitTools() {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer func() {
@@ -144,7 +131,7 @@ func InitTools() {
 
 		TaskTools.Range(func(key, value any) bool {
 			aInfo := value.(*AgentInfo)
-			if !aInfo.IsSkill && (len(aInfo.DeepseekTool) == 0 || len(aInfo.VolTool) == 0) {
+			if !aInfo.IsSkill && (len(aInfo.Tools.DeepseekTools) == 0 || len(aInfo.Tools.VolTools) == 0) {
 				keysToDelete = append(keysToDelete, key)
 			}
 			return true
@@ -176,6 +163,28 @@ func InitTools() {
 	InitSkills(context.Background())
 }
 
+func IsBuiltinTool(name string) bool {
+	switch name {
+	case BuiltinWebSearchTool, BuiltinWebReadTool, BuiltinShellTool, BuiltinConfigTool:
+		return true
+	}
+	return false
+}
+
+func registerBuiltin(tool *mcp.Tool, description, instructions string, readTool ...*mcp.Tool) {
+	agent := &AgentInfo{
+		Description:  description,
+		Instructions: instructions,
+		IsBuiltin:    true,
+		Tools:        clients.CompileTools([]*mcp.Tool{tool}),
+	}
+	if len(readTool) > 0 {
+		set := clients.CompileTools(append([]*mcp.Tool{tool}, readTool...))
+		agent.webRouterTools = &set
+	}
+	TaskTools.Store(tool.Name, agent)
+}
+
 func RegisterBuiltinTools() {
 	searchTool := &mcp.Tool{
 		Name:        BuiltinWebSearchTool,
@@ -192,17 +201,6 @@ func RegisterBuiltinTools() {
 		},
 	}
 
-	searchAgent := &AgentInfo{
-		Description:  "Web research agent. Assign it as a plan step only when the task needs external facts, current data, or source links; skip it when no external information is required. It calls web_search, and web_read to read a result page in full when that is enabled.",
-		IsBuiltin:    true,
-		DeepseekTool: clients.TransToolsToDPFunctionCall([]*mcp.Tool{searchTool}),
-		VolTool:      clients.TransToolsToVolFunctionCall([]*mcp.Tool{searchTool}),
-		OpenAITools:  clients.TransToolsToChatGPTFunctionCall([]*mcp.Tool{searchTool}),
-		GeminiTools:  clients.TransToolsToGeminiFunctionCall([]*mcp.Tool{searchTool}),
-	}
-	TaskTools.Store(BuiltinWebSearchTool, searchAgent)
-	webSearchAgent.Store(searchAgent)
-
 	readTool := &mcp.Tool{
 		Name:        BuiltinWebReadTool,
 		Description: "Read the full text of one public web page as markdown. Use it on a web_search result URL when its snippet is not enough.",
@@ -217,12 +215,9 @@ func RegisterBuiltinTools() {
 			"required": []any{"url"},
 		},
 	}
-	webReadAgent.Store(&AgentInfo{
-		DeepseekTool: clients.TransToolsToDPFunctionCall([]*mcp.Tool{readTool}),
-		VolTool:      clients.TransToolsToVolFunctionCall([]*mcp.Tool{readTool}),
-		OpenAITools:  clients.TransToolsToChatGPTFunctionCall([]*mcp.Tool{readTool}),
-		GeminiTools:  clients.TransToolsToGeminiFunctionCall([]*mcp.Tool{readTool}),
-	})
+	registerBuiltin(searchTool,
+		"Web research agent. Assign it as a plan step only when the task needs external facts, current data, or source links; skip it when no external information is required. It calls web_search, and web_read to read a result page in full when that is enabled.",
+		"", readTool)
 
 	shellTool := &mcp.Tool{
 		Name:        BuiltinShellTool,
@@ -248,14 +243,9 @@ func RegisterBuiltinTools() {
 		},
 	}
 
-	TaskTools.Store(BuiltinShellTool, &AgentInfo{
-		Description:  "Command execution agent. Call shell only with the exact argv needed, and wait for user approval before execution.",
-		IsBuiltin:    true,
-		DeepseekTool: clients.TransToolsToDPFunctionCall([]*mcp.Tool{shellTool}),
-		VolTool:      clients.TransToolsToVolFunctionCall([]*mcp.Tool{shellTool}),
-		OpenAITools:  clients.TransToolsToChatGPTFunctionCall([]*mcp.Tool{shellTool}),
-		GeminiTools:  clients.TransToolsToGeminiFunctionCall([]*mcp.Tool{shellTool}),
-	})
+	registerBuiltin(shellTool,
+		"Command execution agent. Call shell only with the exact argv needed, and wait for user approval before execution.",
+		"")
 
 	configTool := &mcp.Tool{
 		Name:        BuiltinConfigTool,
@@ -291,21 +281,15 @@ func RegisterBuiltinTools() {
 		},
 	}
 
-	TaskTools.Store(BuiltinConfigTool, &AgentInfo{
-		Description: "MuseBot configuration agent. Assign it when the task needs to view or change MuseBot settings, MCP servers, skills, or cron jobs. It calls bot_config and enforces admin-only access. File and command work goes to the shell agent.",
-		IsBuiltin:   true,
-		Instructions: "You manage MuseBot itself through the bot_config tool. Pass exactly the keys \"type\" and \"operation\". " +
-			"Use config(list|get|set) with config_type and key for settings; bot_name, http_host, db_type, db_conf, the command allowlist and the file root cannot change at runtime. " +
-			"Use mcp(list|set|delete|enable|disable|sync); set needs name plus a complete server object. " +
-			"Use skill(list|create|reload|set_path|search|install). Use cron(list|get|create|update|enable|disable|delete|clear) with six-field cron, prompt and numeric id as applicable. " +
-			"Cron create returns the new numeric id; keep it for later reference. Before cron update/enable/disable/delete, run cron list first and match by id, name, prompt or cron spec; never guess an id, and confirm with the user when several jobs match. " +
-			"Use command(run) with an argv array, never a shell string; file operations belong to the shell agent, not bot_config. " +
-			"Never invent configuration keys, operations, or URLs, and never return secrets.",
-		DeepseekTool: clients.TransToolsToDPFunctionCall([]*mcp.Tool{configTool}),
-		VolTool:      clients.TransToolsToVolFunctionCall([]*mcp.Tool{configTool}),
-		OpenAITools:  clients.TransToolsToChatGPTFunctionCall([]*mcp.Tool{configTool}),
-		GeminiTools:  clients.TransToolsToGeminiFunctionCall([]*mcp.Tool{configTool}),
-	})
+	registerBuiltin(configTool,
+		"MuseBot configuration agent. Assign it when the task needs to view or change MuseBot settings, MCP servers, skills, or cron jobs. It calls bot_config and enforces admin-only access. File and command work goes to the shell agent.",
+		"You manage MuseBot itself through the bot_config tool. Pass exactly the keys \"type\" and \"operation\". "+
+			"Use config(list|get|set) with config_type and key for settings; bot_name, http_host, db_type, db_conf, the command allowlist and the file root cannot change at runtime. "+
+			"Use mcp(list|set|delete|enable|disable|sync); set needs name plus a complete server object. "+
+			"Use skill(list|create|reload|set_path|search|install). Use cron(list|get|create|update|enable|disable|delete|clear) with six-field cron, prompt and numeric id as applicable. "+
+			"Cron create returns the new numeric id; keep it for later reference. Before cron update/enable/disable/delete, run cron list first and match by id, name, prompt or cron spec; never guess an id, and confirm with the user when several jobs match. "+
+			"Use command(run) with an argv array, never a shell string; file operations belong to the shell agent, not bot_config. "+
+			"Never invent configuration keys, operations, or URLs, and never return secrets.")
 }
 
 // WebReadEnabled reports whether the web_read tool is offered: it reads pages
@@ -314,24 +298,8 @@ func WebReadEnabled() bool {
 	return strings.ToLower(strings.TrimSpace(ToolsConfInfo.WebSearchProvider)) == "webrouter"
 }
 
-// AgentTools returns the tools an agent runs with. The web_search agent also
-// gets web_read while WebReadEnabled is true; every other agent is unchanged.
-func AgentTools(info *AgentInfo) *AgentInfo {
-	read := webReadAgent.Load()
-	if info == nil || read == nil || info != webSearchAgent.Load() || !WebReadEnabled() {
-		return info
-	}
-	merged := *info
-	merged.DeepseekTool = append(append([]deepseek.Tool{}, info.DeepseekTool...), read.DeepseekTool...)
-	merged.VolTool = append(append([]*model.Tool{}, info.VolTool...), read.VolTool...)
-	merged.OpenAITools = append(append([]openai.Tool{}, info.OpenAITools...), read.OpenAITools...)
-	merged.GeminiTools = append(append([]*genai.Tool{}, info.GeminiTools...), read.GeminiTools...)
-	return &merged
-}
-
 func InsertTools(clientName string) {
-	if clientName == BuiltinWebSearchTool || clientName == BuiltinShellTool ||
-		clientName == BuiltinConfigTool || clientName == BuiltinWebReadTool {
+	if IsBuiltinTool(clientName) {
 		logger.Error("built-in tool name is reserved", "tool", clientName)
 		return
 	}
@@ -339,54 +307,36 @@ func InsertTools(clientName string) {
 	c, err := clients.GetMCPClient(clientName)
 	if err != nil {
 		logger.Error("get client fail", "err", err)
-	} else {
-		tools := c.Tools()
-		dpTools := clients.TransToolsToDPFunctionCall(tools)
-		volTools := clients.TransToolsToVolFunctionCall(tools)
-		oaTools := clients.TransToolsToChatGPTFunctionCall(tools)
-		gmTools := clients.TransToolsToGeminiFunctionCall(tools)
-
-		TaskTools.Store(clientName, &AgentInfo{
-			Description:  fmt.Sprintf("MCP server %s exposes the function tools listed in this agent's schema.", clientName),
-			DeepseekTool: dpTools,
-			VolTool:      volTools,
-			GeminiTools:  gmTools,
-			OpenAITools:  oaTools,
-		})
-
-		RebuildChatToolSets()
+		return
 	}
+	TaskTools.Store(clientName, &AgentInfo{
+		Description: fmt.Sprintf("MCP server %s exposes the function tools listed in this agent's schema.", clientName),
+		Tools:       clients.CompileTools(c.Tools()),
+	})
+	RebuildChatToolSets()
 }
 
-// RebuildChatToolSets rebuilds the global function-call tool lists from the
-// registered MCP agents. It must be called whenever TaskTools changes so that
-// repeated syncs, updates or deletions replace the tool sets instead of
-// appending duplicates or keeping stale tools.
-func RebuildChatToolSets() {
-	dpTools := make([]deepseek.Tool, 0)
-	volTools := make([]*model.Tool, 0)
-	oaTools := make([]openai.Tool, 0)
-	gmTools := make([]*genai.Tool, 0)
+// ChatTools reads one coherent snapshot across all model providers.
+func ChatTools() clients.ToolSet {
+	if set := chatTools.Load(); set != nil {
+		return *set
+	}
+	return clients.CompileTools(nil)
+}
 
+// RebuildChatToolSets publishes a fresh snapshot so active calls retain their tool definitions.
+func RebuildChatToolSets() {
+	set := clients.CompileTools(nil)
 	if BaseConfInfo.UseTools {
 		TaskTools.Range(func(_, value any) bool {
 			info := value.(*AgentInfo)
-			if info.IsSkill || info.IsBuiltin {
-				// skills and built-in tools are task agents, not chat tools
-				return true
+			if !info.IsSkill && !info.IsBuiltin {
+				set.Append(info.Tools)
 			}
-			dpTools = append(dpTools, info.DeepseekTool...)
-			volTools = append(volTools, info.VolTool...)
-			oaTools = append(oaTools, info.OpenAITools...)
-			gmTools = append(gmTools, info.GeminiTools...)
 			return true
 		})
 	}
-
-	DeepseekTools = dpTools
-	VolTools = volTools
-	OpenAITools = oaTools
-	GeminiTools = gmTools
+	chatTools.Store(&set)
 }
 
 // runtimeBoundary remembers commands and path roots the user approved through

@@ -10,9 +10,7 @@ import (
 	"strings"
 	"time"
 
-	godeepseek "github.com/cohesion-org/deepseek-go"
 	"github.com/sashabaranov/go-openai"
-	"github.com/volcengine/volcengine-go-sdk/service/arkruntime/model"
 	"github.com/yincongcyincong/MuseBot/conf"
 	"github.com/yincongcyincong/MuseBot/db"
 	"github.com/yincongcyincong/MuseBot/i18n"
@@ -22,7 +20,7 @@ import (
 	"github.com/yincongcyincong/MuseBot/param"
 	"github.com/yincongcyincong/MuseBot/taskflow"
 	"github.com/yincongcyincong/MuseBot/utils"
-	"google.golang.org/genai"
+	"github.com/yincongcyincong/MuseBot/websearch"
 )
 
 const (
@@ -57,16 +55,13 @@ type LLM struct {
 
 	Ctx context.Context
 
-	DeepseekTools []godeepseek.Tool
-	VolTools      []*model.Tool
-	OpenAITools   []openai.Tool
-	GeminiTools   []*genai.Tool
+	clients.ToolSet
 
 	WholeContent string // whole answer from llm
 	LoopNum      int
 
 	ToolApprovals bool
-	searchSession *utils.WebSearchSession
+	searchSession *websearch.Session
 
 	// providerOverride/modelOverride pin a specific provider+model for this
 	// request: utility routing (cheap internal calls) and failover rungs.
@@ -180,7 +175,7 @@ func (l *LLM) InsertCharacter(ctx context.Context) {
 
 func NewLLM(opts ...Option) *LLM {
 	l := new(LLM)
-	l.searchSession = new(utils.WebSearchSession)
+	l.searchSession = new(websearch.Session)
 	l.Cs = new(param.ContextState)
 	for _, opt := range opts {
 		opt(l)
@@ -496,21 +491,8 @@ func WithImages(images [][]byte) Option {
 	}
 }
 
-func WithTaskTools(taskTool *conf.AgentInfo) Option {
-	return func(p *LLM) {
-		if taskTool == nil {
-			p.DeepseekTools = nil
-			p.VolTools = nil
-			p.OpenAITools = nil
-			p.GeminiTools = nil
-			return
-		}
-		taskTool = conf.AgentTools(taskTool)
-		p.DeepseekTools = taskTool.DeepseekTool
-		p.VolTools = taskTool.VolTool
-		p.OpenAITools = taskTool.OpenAITools
-		p.GeminiTools = taskTool.GeminiTools
-	}
+func WithTools(tools clients.ToolSet) Option {
+	return func(p *LLM) { p.ToolSet = tools }
 }
 
 func WithToolApprovals(enabled bool) Option {
@@ -546,37 +528,14 @@ func WithContentParameter(contentParameter map[string]string) Option {
 func (l *LLM) ExecMcpReq(ctx context.Context, funcName string, property map[string]interface{}) (_ string, callErr error) {
 	start := time.Now()
 	service, tool := "unresolved", "unknown"
-	switch funcName {
-	case conf.BuiltinWebSearchTool, conf.BuiltinWebReadTool, conf.BuiltinConfigTool, conf.BuiltinShellTool:
+	if conf.IsBuiltinTool(funcName) {
 		service, tool = "builtin", funcName
 	}
 	defer func() { metrics.ObserveTool(ctx, service, tool, start, callErr) }()
 
 	if funcName == conf.BuiltinWebSearchTool {
 		query, _ := property["query"].(string)
-		switch strings.ToLower(strings.TrimSpace(conf.ToolsConfInfo.WebSearchProvider)) {
-		case "", "default":
-			return utils.WebSearch(ctx, query)
-		case "parallel":
-			if l.searchSession == nil {
-				return "", errors.New("web search session is not initialized")
-			}
-			return utils.ParallelWebSearch(ctx, query, l.searchSession.ID())
-		case "outcrawl":
-			return utils.OutcrawlWebSearch(ctx, query)
-		case "specstream":
-			return utils.SpecStreamWebSearch(ctx, query)
-		case "keenable":
-			return utils.KeenableWebSearch(ctx, query)
-		case "sofya":
-			return utils.SofyaWebSearch(ctx, query)
-		case "webrouter":
-			return utils.WebRouterWebSearch(ctx, query)
-		case "disabled":
-			return "", errors.New("web search is disabled")
-		default:
-			return "", errors.New("unknown web search provider")
-		}
+		return websearch.Search(ctx, conf.ToolsConfInfo.WebSearchProvider, websearch.Request{Query: query, Session: l.searchSession})
 	}
 	if funcName == conf.BuiltinWebReadTool {
 		if !conf.WebReadEnabled() {
