@@ -1,16 +1,8 @@
-# 感谢
-
-感谢阮一峰老师的weekly，很荣幸能登榜：https://github.com/ruanyf/weekly      
-感谢linux.do 社区，佬友们很给力，给一个我的介绍贴链接：https://linux.do/t/topic/1128110        
-感谢reddit社区，虽然封了我几个subreddit：https://www.reddit.com/
-
 # MuseBot
 
-本仓库提供了一个是基于 **Golang** 构建的 **智能机器人**，集成了 **LLM API**，实现 AI 驱动的自然对话与智能回复。
-它支持 **OpenAI**、**DeepSeek**、**Gemini**、**Doubao**、**Qwen** 等多种大模型，    
-并可无缝接入 **Telegram**、**Discord**、**Slack**、**Lark（飞书）**、**钉钉**、**企业微信**、**QQ**、**微信**
-等聊天平台，为用户带来更加流畅、多平台联通的 AI 对话体验。
-[English Doc](https://github.com/yincongcyincong/MuseBot)
+MuseBot 是用 Go 编写的聊天机器人，支持将 Telegram、Discord、Slack、飞书、钉钉、企业微信、QQ 和微信接入 OpenAI、DeepSeek、Gemini、豆包、通义千问等模型。
+
+[English](README.md) · [Русский](README_RU.md) · [文档目录](static/doc/README.md) · [安全部署](#安全部署) · [任务联网搜索](#任务联网搜索) · [架构与重构记录](ARCHITECTURE.md)
 
 ---
 
@@ -28,22 +20,22 @@ chatgpt: https://www.bilibili.com/video/BV1RutxzJEGY/
 
 - 🤖 **AI 回复**：使用 大模型 API 提供聊天机器人回复。
 - ⏳ **流式输出**：实时发送回复，提升用户体验。
-- 🧠 **长期记忆**：跨会话记住用户事实并注入上下文；历史过长时自动压缩，详见[高级配置](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/advanced_ZH.md)。
+- 🧠 **长期记忆**：跨会话记住用户事实并注入上下文；历史过长时自动压缩，详见[高级配置](static/doc/advanced_ZH.md)。
 - 💬 **聊天体验**：LLM 生成期间显示"正在输入"，完成后对消息加 reaction（支持的平台）。
 - 🏗 **轻松部署**：可本地运行或部署到云服务器。
-- 👀 **图像识别**：使用图片与大模型进行交流，详见[文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/imageconf_ZH.md)。
-- 📄 **文档识别**：发送 txt/pdf/csv/html 文档提问，媒体按会话存本地，详见[文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/document_ZH.md)。
-- 🎺 **支持语音**：使用语音与大模型进行交流，详见[文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/audioconf_ZH.md)。
-- 🐂 **函数调用**：将MCP协议转换为函数调用，详见[文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/functioncall_ZH.md)。
-- 🧩 **Skill**：加载本地 `SKILL.md` 指令并接入统一的 `/task` 工作流，详见[文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/skills_ZH.md)。
-- 🛠️ **对话式系统操作**：在 `/task` 工作流内用自然语言管理运行参数、MCP、Skill、定时任务，并使用安全边界执行命令和文件操作，详见[文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/conversation_config_ZH.md)。
-- 🌊 **RAG（检索增强生成）**：支持RAG以填充上下文，详见[文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/rag_ZH.md)。
-- 🌞 **管理平台（AdminPlatform）**：使用管理平台来管理MuseBot，详见[文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/admin_ZH.md)。
-- 🌛 **注册中心**：支持服务注册，机器人实例可自动注册，详见 [文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/register_ZH.md)
-- 🧩 **插件化扩展**：通过 Provider / Channel 注册表接入新模型与新聊天渠道，新增一个文件即可，详见 [文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/plugin_ZH.md)
-- 🛟 **模型层韧性**：主模型故障自动降级到其它已配置厂商，内部调用可走便宜的辅助模型，详见 [文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/failover_ZH.md)
-- 🌈 **监控数据**：支持监控数据，详见[文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/metrics_ZH.md)。
-- 🐶 **Cron**: 定时触发LLM, see [文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/cron_ZH.md).
+- 👀 **图像识别**：使用图片与大模型进行交流，详见[文档](static/doc/imageconf_ZH.md)。
+- 📄 **文档识别**：发送 txt/pdf/csv/html 文档提问，媒体按会话存本地，详见[文档](static/doc/document_ZH.md)。
+- 🎺 **支持语音**：使用语音与大模型进行交流，详见[文档](static/doc/audioconf_ZH.md)。
+- 🐂 **函数调用**：将MCP协议转换为函数调用，详见[文档](static/doc/functioncall_ZH.md)。
+- 🧩 **Skill**：加载本地 `SKILL.md` 指令并接入统一的 `/task` 工作流，详见[文档](static/doc/skills_ZH.md)。
+- 🛠️ **对话式系统操作**：在 `/task` 工作流内用自然语言管理运行参数、MCP、Skill、定时任务，并使用安全边界执行命令和文件操作，详见[文档](static/doc/conversation_config_ZH.md)。
+- 🌊 **RAG（检索增强生成）**：支持RAG以填充上下文，详见[文档](static/doc/rag_ZH.md)。
+- 🌞 **管理平台（AdminPlatform）**：使用管理平台来管理MuseBot，详见[文档](static/doc/admin_ZH.md)。
+- 🌛 **注册中心**：支持服务注册，机器人实例可自动注册，详见 [文档](static/doc/register_ZH.md)
+- 🧩 **插件化扩展**：通过 Provider / Channel 注册表接入新模型与新聊天渠道，新增一个文件即可，详见 [文档](static/doc/plugin_ZH.md)
+- 🛟 **模型层韧性**：主模型故障自动降级到其它已配置厂商，内部调用可走便宜的辅助模型，详见 [文档](static/doc/failover_ZH.md)
+- 🌈 **监控数据**：支持监控数据，详见[文档](static/doc/metrics_ZH.md)。
+- 🐶 **Cron**: 定时触发模型，详见[文档](static/doc/cron_ZH.md).
 
 ---
 
@@ -52,14 +44,14 @@ chatgpt: https://www.bilibili.com/video/BV1RutxzJEGY/
 | 平台                 | 支持情况 | 简要说明                                                            | 文档 / 链接                                                                                |
 |--------------------|:----:|-----------------------------------------------------------------|----------------------------------------------------------------------------------------|
 | 🟦 **Telegram**    |  ✅   | 支持 Telegram 机器人（基于 go-telegram-bot-api，可处理命令、内联按钮、ForceReply 等） | [文档](https://github.com/yincongcyincong/MuseBot/blob/main/README_ZH.md)                |
-| 🌈 **Discord**     |  ✅   | 支持 Discord 机器人                                                  | [文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/discord_ZH.md)    |
-| 🌛 **Web API**     |  ✅   | 提供 HTTP/Web API 与 LLM 交互（适合构建自己的前端或后端集成）                        | [文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/web_api_ZH.md)    |
-| 🔷 **Slack**       |  ✅   | 支持 Slack（Socket Mode / Events API / Block Kit 交互）               | [文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/slack_ZH.md)      |
-| 🟣 **Lark（飞书）**    |  ✅   | 支持 Lark 长连接与消息处理（基于 larksuite SDK，支持图片/音频下载与消息更新）               | [文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/lark_ZH.md)       |
-| 🆙 **钉钉**          |  ✅   | 支持钉钉长链接服务                                                       | [文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/dingding_ZH.md)   |
-| ⚡️ **Work WeChat** |  ✅   | 支持企业微信触发大模型                                                     | [文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/com_wechat_ZH.md) |
-| ⚡️ **QQ**          |  ✅   | 支持QQ机器人触发大模型                                                    | [文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/qq_ZH.md)         |
-| ⚡️ **WeChat**      |  ✅   | 支持微信触发大模型                                                       | [文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/wechat_ZH.md)     |
+| 🌈 **Discord**     |  ✅   | 支持 Discord 机器人                                                  | [文档](static/doc/discord_ZH.md)    |
+| 🌛 **Web API**     |  ✅   | 提供 HTTP/Web API 与 LLM 交互（适合构建自己的前端或后端集成）                        | [文档](static/doc/web_api_ZH.md)    |
+| 🔷 **Slack**       |  ✅   | 支持 Slack（Socket Mode / Events API / Block Kit 交互）               | [文档](static/doc/slack_ZH.md)      |
+| 🟣 **Lark（飞书）**    |  ✅   | 支持 Lark 长连接与消息处理（基于 larksuite SDK，支持图片/音频下载与消息更新）               | [文档](static/doc/lark_ZH.md)       |
+| 🆙 **钉钉**          |  ✅   | 支持钉钉长链接服务                                                       | [文档](static/doc/dingding_ZH.md)   |
+| ⚡️ **Work WeChat** |  ✅   | 支持企业微信触发大模型                                                     | [文档](static/doc/com_wechat_ZH.md) |
+| ⚡️ **QQ**          |  ✅   | 支持QQ机器人触发大模型                                                    | [文档](static/doc/qq_ZH.md)         |
+| ⚡️ **WeChat**      |  ✅   | 支持微信触发大模型                                                       | [文档](static/doc/wechat_ZH.md)     |
 
 ## 支持的大型语言模型
 
@@ -98,7 +90,7 @@ chatgpt: https://www.bilibili.com/video/BV1RutxzJEGY/
 
 2. **安装依赖**
    ```sh
-   go mod tidy
+   go mod download
    ```
 
 3. **设置环境变量**
@@ -117,23 +109,31 @@ chatgpt: https://www.bilibili.com/video/BV1RutxzJEGY/
 go run main.go -telegram_bot_token=telegram-bot-token -deepseek_token=deepseek-auth-token
 ```
 
-使用 Docker 运行：
+使用 Docker Hub 镜像运行：
+
+> **安全提示**：请勿将管理平台直接暴露到公网。首次登录后立即修改默认密码。已有部署请保留原来的数据挂载，详见[安全部署](#安全部署)。
 
 ```sh
 docker pull jackyin0822/musebot:latest
-chmod 777 /home/user/data
-docker run -d -v /home/user/data:/app/data -e TELEGRAM_BOT_TOKEN="你的Telegram Bot Token" -e DEEPSEEK_TOKEN="你的DeepSeek API密钥" -p 36060:36060 -p 18080:18080 --name my-bot jackyin0822/musebot:latest
+docker run -d -v musebot-data:/app/data \
+  -e TELEGRAM_BOT_TOKEN="你的Telegram Bot Token" \
+  -e DEEPSEEK_TOKEN="你的DeepSeek API密钥" \
+  -p 127.0.0.1:36060:36060 -p 127.0.0.1:18080:18080 \
+  --name my-bot jackyin0822/musebot:latest
 ```
+
+阿里云镜像
 
 ```sh
-阿里云:
 docker pull crpi-i1dsvpjijxpgjgbv.cn-hangzhou.personal.cr.aliyuncs.com/jackyin0822/musebot:latest
-chmod 777 /home/user/data
-docker run -d -v /home/user/data:/app/data -e TELEGRAM_BOT_TOKEN="telegram-bot-token" -e DEEPSEEK_TOKEN="deepseek-auth-token" -p 36060:36060 -p 18080:18080 --name my-bot  crpi-i1dsvpjijxpgjgbv.cn-hangzhou.personal.cr.aliyuncs.com/jackyin0822/musebot:latest
-  
+docker run -d -v musebot-data:/app/data \
+  -e TELEGRAM_BOT_TOKEN="telegram-bot-token" \
+  -e DEEPSEEK_TOKEN="deepseek-auth-token" \
+  -p 127.0.0.1:36060:36060 -p 127.0.0.1:18080:18080 \
+  --name my-bot crpi-i1dsvpjijxpgjgbv.cn-hangzhou.personal.cr.aliyuncs.com/jackyin0822/musebot:latest
 ```
 
-命令介绍: (文档)[https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/param_conf_ZH.md]
+[命令行参数说明](static/doc/param_conf_ZH.md)
 
 ---
 
@@ -212,11 +212,10 @@ docker run -d -v /home/user/data:/app/data -e TELEGRAM_BOT_TOKEN="telegram-bot-t
 ```sh
 go run main.go -conf=conf/examples/telegram_deepseek.json
 
-# docker 挂载配置文件
-docker run -d -v /home/user/data:/app/data \
+docker run -d -v musebot-data:/app/data \
   -v /home/user/mybot.json:/app/mybot.json \
   -e CONFIG="/app/mybot.json" \
-  -p 36060:36060 -p 18080:18080 --name my-bot jackyin0822/musebot:latest
+  -p 127.0.0.1:36060:36060 -p 127.0.0.1:18080:18080 --name my-bot jackyin0822/musebot:latest
 ```
 
 配置文件支持两种格式：
@@ -263,10 +262,7 @@ docker run -d -v /home/user/data:/app/data \
 
 ### 其他配置
 
-[deepseek参数](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/deepseekconf_ZH.md)
-[图片参数](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/photoconf_ZH.md)
-[视频参数](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/videoconf_ZH.md)
-[进阶配置（第三方模型 / smart_mode / 任务自动同意）](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/advanced_ZH.md)
+[模型采样](static/doc/deepseekconf_ZH.md) · [图片](static/doc/photoconf_ZH.md) · [视频](static/doc/videoconf_ZH.md) · [语音](static/doc/audioconf_ZH.md) · [进阶配置](static/doc/advanced_ZH.md)
 
 ---
 
@@ -340,22 +336,31 @@ docker run -d -v /home/user/data:/app/data \
 
 2. **运行容器**
    ```sh
-   docker run -d -v /home/user/xxx/data:/app/data \
+   docker run -d -v musebot-data:/app/data \
      -e TELEGRAM_BOT_TOKEN="你的Telegram Bot Token" \
      -e DEEPSEEK_TOKEN="你的DeepSeek API密钥" \
-     -p 36060:36060 -p 18080:18080 \
+     -p 127.0.0.1:36060:36060 -p 127.0.0.1:18080:18080 \
      --name my-bot musebot
    ```
 
 3. **端口与数据卷**
+   - Skill 默认从 `/app/data/skills` 加载。已有目录可用 `SKILL_PATH` 指定。镜像内的 MCP 配置默认为空。使用自定义配置时，将包含 `mcp.json` 的目录挂载到 `/app/conf/mcp`，确保 `appuser` 有读取权限。
+   - 需要构建代理时，在终端设置 `https_proxy` 并传入 `--build-arg https_proxy`。构建期间保持 TLS 证书校验。
    - `/app/data`：务必挂载持久化——sqlite 数据库、管理端数据库（`muse_bot_admin.db`）、媒体文件、自动生成的管理端会话密钥都在这里。
    - `36060`：主服务 HTTP（webhook 回调、配置接口、SSE 对话）。
    - `18080`：管理平台 Web 界面。
    - 镜像已预装 `ffmpeg`/`ffprobe`、`nodejs`/`npm` 和 `libopus`，语音、视频、Skill 功能开箱即用。
 
-4. **首次登录管理平台**
-   首次启动会创建默认账户 `admin` / `admin`，登录后管理页面会弹出修改密码的提示（可点击「稍后再说」跳过，但建议尽快修改）。
-   访问 `http://<host>:18080` 登录（详见[管理平台文档](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/admin_ZH.md)）。
+### 安全部署
+
+示例将两个端口都[映射到宿主机的回环地址](https://docs.docker.com/engine/network/port-publishing/)。管理平台可以修改机器人配置和管理 MCP 服务，请勿直接向公网开放 `18080`。
+
+- **首次登录**：在宿主机打开 [管理平台](http://127.0.0.1:18080)，使用初始用户名 `admin` 和密码 `admin` 登录。立即换成独立的强密码，请勿跳过改密提示。
+- **远程管理**：在自己的电脑上运行 `ssh -N -L 127.0.0.1:18080:127.0.0.1:18080 user@server`，将 `user@server` 替换为服务器的 SSH 用户和地址。保持连接，在本机浏览器打开上述地址。使用反向代理时，请启用 HTTPS 并配置额外的身份验证。
+- **公网 Webhook**：如需接收外部回调，在宿主机上用 HTTPS 反向代理只转发所需的回调路径到 `127.0.0.1:36060`。不要公开整个主服务或配置接口。
+- **已有部署**：先限制外部访问，再按示例重建容器以更新端口映射。保留原有的 `/app/data` 挂载和环境变量，避免切换到空数据库。若仍在使用默认密码，请立即修改并检查有无陌生的 MCP 服务。
+
+详见[管理平台文档](static/doc/admin_ZH.md)。
 
 ---
 
@@ -371,6 +376,8 @@ docker run -d -v /home/user/data:/app/data \
 | `outcrawl` | [Outcrawl](https://outcrawl.ai) | 必填 `OUTCRAWL_API_KEY` |
 | `specstream` | [SpecStream](https://specstream.ai/search-api) | 必填 `SPECSTREAM_API_KEY` |
 | `sofya` | [Sofya](https://sofya.co/docs) | 必填 `SOFYA_API_KEY` |
+| `searchapi` | [SearchApi](https://www.searchapi.io/docs/google)（Google 搜索结果） | 必填 `SEARCHAPI_API_KEY` |
+| `webrouter` | [WebRouter CLI](https://docs.webrouter.net/cli)，支持搜索和网页读取 | 无需 |
 | `disabled` | 关闭内置搜索，不影响自定义 MCP 服务 | — |
 
 以 Outcrawl 为例，在启动 MuseBot 前设置以下环境变量。
@@ -384,6 +391,21 @@ export OUTCRAWL_API_KEY="your-api-key"
 
 - Parallel 在同一次 `/task` 或 `/mcp` 运行中为各个智能体和重试请求复用同一个匿名会话 ID，匿名调用受服务方限制。
 - Keenable 未配置密钥时按 IP 限流，并[记录查询内容、IP 地址和 User-Agent](https://docs.keenable.ai/authentication#try-it-without-a-key)。
+- SearchApi 原样返回 Google 搜索结果。部分结果链接是 Google 跳转链接（`https://www.google.com/goto?url=...`），在浏览器中打开后会跳转到来源网页；如果 SearchApi 提供了来源域名，标题末尾会注明。
+
+### WebRouter
+
+用 `pip install webrouter` 安装命令行工具，或在已安装 uvx 时设置 `WEBROUTER_COMMAND="uvx --from webrouter webrouter"`。设置 `WEB_SEARCH_PROVIDER=webrouter` 或传入 `-web_search_provider=webrouter` 启用。
+
+默认 Docker 镜像不包含此工具。以下命令默认安装 WebRouter 0.19.0，可追加 `--build-arg WEBROUTER_VERSION=X.Y.Z` 指定其他版本。运行新镜像时给 `docker run` 加上 `-e WEB_SEARCH_PROVIDER=webrouter`。
+
+```sh
+docker build --build-arg WITH_WEBROUTER=true -t musebot:webrouter .
+```
+
+MuseBot 使用 `webrouter search --max-cost 0`，仅向子进程传递必要的环境变量，排除 MuseBot 的 API 密钥。只有此服务会为搜索智能体启用 `web_read`。它通过 `webrouter extract --format markdown` 读取一个公开的 HTTP 或 HTTPS 地址，最多返回 20,000 个字符。读取前会检查主机名和直接填写的 IP 地址，不解析 DNS。
+
+WebRouter 会将查询或网址发送给所选后端。网页提取失败时可尝试其他免密钥后端。全部失败时，智能体收到错误并保留搜索摘要。
 
 ## 🤝 贡献
 
@@ -396,6 +418,12 @@ telegram群: https://t.me/+WtaMcDpaMOlhZTE1
 QQ群：1031411708
 
 ---
+
+## 感谢
+
+感谢阮一峰老师的weekly，很荣幸能登榜：https://github.com/ruanyf/weekly
+感谢linux.do 社区，佬友们很给力，给一个我的介绍贴链接：https://linux.do/t/topic/1128110
+感谢reddit社区，虽然封了我几个subreddit：https://www.reddit.com/
 
 ## 📜 开源协议
 

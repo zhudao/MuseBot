@@ -20,6 +20,7 @@ import (
 )
 
 const (
+	defaultSkillDir      = "data/skills"
 	BuiltinWebSearchTool = "web_search"
 	BuiltinShellTool     = "shell"
 	BuiltinConfigTool    = "bot_config"
@@ -37,7 +38,6 @@ type AgentInfo struct {
 	Tools          clients.ToolSet `json:"-"`
 }
 
-// ToolSet returns no tools for planner steps without an assigned agent.
 func (a *AgentInfo) ToolSet() clients.ToolSet {
 	if a == nil {
 		return clients.ToolSet{}
@@ -71,7 +71,7 @@ func InitToolsConf() {
 	flag.Int("command_timeout_sec", 60, "built-in command timeout in seconds")
 
 	ToolsConfInfo.McpConfPath = flag.String("mcp_conf_path", GetAbsPath("conf/mcp/mcp.json"), "mcp conf path")
-	ToolsConfInfo.SkillPath = flag.String("skill_path", GetAbsPath("data/skills"), "skill directory path")
+	ToolsConfInfo.SkillPath = flag.String("skill_path", GetAbsPath(defaultSkillDir), "skill directory path")
 	ToolsConfInfo.FileRootPath = flag.String("file_root_path", GetAbsPath("data/agent_files"), "built-in file operation root")
 }
 
@@ -102,7 +102,7 @@ func applyToolsDefaults() {
 		ToolsConfInfo.McpConfPath = stringPtr(GetAbsPath("conf/mcp/mcp.json"))
 	}
 	if ToolsConfInfo.SkillPath == nil {
-		ToolsConfInfo.SkillPath = stringPtr(GetAbsPath("conf/skills"))
+		ToolsConfInfo.SkillPath = stringPtr(GetAbsPath(defaultSkillDir))
 	}
 	if ToolsConfInfo.FileRootPath == nil {
 		ToolsConfInfo.FileRootPath = stringPtr(GetAbsPath("data/agent_files"))
@@ -116,7 +116,6 @@ func stringPtr(value string) *string {
 	return &value
 }
 
-// ReloadTools rebuilds all MCP clients, built-in agents and local skills.
 func ReloadTools() {
 	clients.ClearAllMCPClient()
 	TaskTools.Clear()
@@ -140,6 +139,7 @@ func InitTools() {
 		for _, key := range keysToDelete {
 			TaskTools.Delete(key)
 		}
+		RebuildChatToolSets()
 	}()
 
 	RegisterBuiltinTools()
@@ -157,7 +157,7 @@ func InitTools() {
 	}
 
 	for _, mcpParam := range mcpParams {
-		InsertTools(mcpParam.Name)
+		insertTools(mcpParam.Name)
 	}
 
 	InitSkills(context.Background())
@@ -292,13 +292,16 @@ func RegisterBuiltinTools() {
 			"Never invent configuration keys, operations, or URLs, and never return secrets.")
 }
 
-// WebReadEnabled reports whether the web_read tool is offered: it reads pages
-// through WebRouter, so it follows WEB_SEARCH_PROVIDER=webrouter.
 func WebReadEnabled() bool {
 	return strings.ToLower(strings.TrimSpace(ToolsConfInfo.WebSearchProvider)) == "webrouter"
 }
 
 func InsertTools(clientName string) {
+	insertTools(clientName)
+	RebuildChatToolSets()
+}
+
+func insertTools(clientName string) {
 	if IsBuiltinTool(clientName) {
 		logger.Error("built-in tool name is reserved", "tool", clientName)
 		return
@@ -309,14 +312,13 @@ func InsertTools(clientName string) {
 		logger.Error("get client fail", "err", err)
 		return
 	}
-	TaskTools.Store(clientName, &AgentInfo{
-		Description: fmt.Sprintf("MCP server %s exposes the function tools listed in this agent's schema.", clientName),
-		Tools:       clients.CompileTools(c.Tools()),
-	})
-	RebuildChatToolSets()
+	description := strings.TrimSpace(c.Conf.Description)
+	if description == "" {
+		description = fmt.Sprintf("MCP server %s exposes the function tools listed in this agent's schema.", clientName)
+	}
+	TaskTools.Store(clientName, &AgentInfo{Description: description, Tools: c.ToolSet()})
 }
 
-// ChatTools reads one coherent snapshot across all model providers.
 func ChatTools() clients.ToolSet {
 	if set := chatTools.Load(); set != nil {
 		return *set
@@ -324,7 +326,6 @@ func ChatTools() clients.ToolSet {
 	return clients.CompileTools(nil)
 }
 
-// RebuildChatToolSets publishes a fresh snapshot so active calls retain their tool definitions.
 func RebuildChatToolSets() {
 	set := clients.CompileTools(nil)
 	if BaseConfInfo.UseTools {
@@ -339,8 +340,6 @@ func RebuildChatToolSets() {
 	chatTools.Store(&set)
 }
 
-// runtimeBoundary remembers commands and path roots the user approved through
-// the interactive task tool prompts, so approvals survive restarts.
 type runtimeBoundary struct {
 	Commands []string `json:"commands"`
 	Paths    []string `json:"paths"`
@@ -352,7 +351,6 @@ var (
 	runtimeBoundaryData   runtimeBoundary
 )
 
-// RuntimeBoundaryFileOverride redirects the runtime boundary storage; used by tests.
 var RuntimeBoundaryFileOverride string
 
 func runtimeBoundaryPath() string {
@@ -385,8 +383,6 @@ func persistRuntimeBoundaryLocked() {
 	}
 }
 
-// IsCommandAllowed reports whether the executable is allowed by the startup
-// allowlist or a runtime approval.
 func IsCommandAllowed(executable string) bool {
 	base := filepath.Base(executable)
 	runtimeBoundaryLoaded.Do(loadRuntimeBoundary)
@@ -408,7 +404,6 @@ func IsCommandAllowed(executable string) bool {
 	return false
 }
 
-// AddAllowedCommand records a user-approved command at runtime and persists it.
 func AddAllowedCommand(executable string) {
 	name := strings.TrimSpace(filepath.Base(executable))
 	if name == "" {
@@ -428,8 +423,6 @@ func AddAllowedCommand(executable string) {
 	logger.Info("command added to allowlist by user approval", "command", name)
 }
 
-// AllowedPathRoots returns every usable file sandbox root: the configured
-// file root plus the roots approved at runtime.
 func AllowedPathRoots() []string {
 	runtimeBoundaryLoaded.Do(loadRuntimeBoundary)
 
@@ -444,8 +437,6 @@ func AllowedPathRoots() []string {
 	return roots
 }
 
-// AddAllowedPathRoot records a user-approved path root (the path and its
-// subpaths become accessible) at runtime and persists it.
 func AddAllowedPathRoot(path string) {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -465,8 +456,6 @@ func AddAllowedPathRoot(path string) {
 	logger.Info("path root added to sandbox by user approval", "path", path)
 }
 
-// ResetRuntimeBoundaryForTest clears the in-memory runtime boundary cache so
-// tests can start from a clean state with a fresh storage file.
 func ResetRuntimeBoundaryForTest() {
 	runtimeBoundaryMu.Lock()
 	defer runtimeBoundaryMu.Unlock()

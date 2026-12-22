@@ -35,7 +35,7 @@ func TestApplyParsedToolsFlags(t *testing.T) {
 func TestWebSearchProviderConfiguration(t *testing.T) {
 	previous := ToolsConfInfo
 	t.Cleanup(func() { ToolsConfInfo = previous })
-	for _, provider := range []string{"", "default", "parallel", "outcrawl", "specstream", "keenable", "sofya", "webrouter", "disabled"} {
+	for _, provider := range []string{"", "default", "parallel", "outcrawl", "specstream", "keenable", "sofya", "searchapi", "webrouter", "disabled"} {
 		ToolsConfInfo = &ToolsConf{WebSearchProvider: provider}
 		t.Setenv("WEB_SEARCH_PROVIDER", "")
 		EnvToolsConf()
@@ -209,5 +209,28 @@ func TestWebReadToolFollowsWebRouterProvider(t *testing.T) {
 		if got := names(searchAgent.ToolSet()); len(got) != 1 || got[0] != BuiltinWebSearchTool {
 			t.Fatalf("provider %q search agent tools = %v", provider, got)
 		}
+	}
+}
+
+func TestSkillPathDefaults(t *testing.T) {
+	previous, flags := ToolsConfInfo, flag.CommandLine
+	t.Cleanup(func() { ToolsConfInfo, flag.CommandLine = previous, flags })
+	flag.CommandLine = flag.NewFlagSet("skills", flag.ContinueOnError)
+	ToolsConfInfo = new(ToolsConf)
+	InitToolsConf()
+	want := GetAbsPath("data/skills")
+	if got := *ToolsConfInfo.SkillPath; got != want {
+		t.Fatalf("flag default = %q, want %q", got, want)
+	}
+	ToolsConfInfo = new(ToolsConf)
+	applyToolsDefaults()
+	if got := *ToolsConfInfo.SkillPath; got != want {
+		t.Fatalf("fallback = %q, want %q", got, want)
+	}
+	legacy := GetAbsPath("conf/skills")
+	ToolsConfInfo.SkillPath = &legacy
+	applyToolsDefaults()
+	if *ToolsConfInfo.SkillPath != GetAbsPath("conf/skills") {
+		t.Fatal("explicit legacy directory was overridden")
 	}
 }

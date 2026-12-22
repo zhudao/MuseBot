@@ -1,0 +1,95 @@
+package llm
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/yincongcyincong/MuseBot/conf"
+	"github.com/yincongcyincong/MuseBot/logger"
+	"github.com/yincongcyincong/MuseBot/metrics"
+)
+
+type chatRound func(context.Context, *LLM) (answer string, replay bool, err error)
+
+func (s *LLMToolState) runRounds(ctx context.Context, l *LLM, next chatRound, appendResult func(LLMToolResult)) (string, error) {
+	for !l.OverLoop() {
+		answer, replay, err := next(ctx, l)
+		if err != nil || !replay {
+			return answer, err
+		}
+		for _, result := range s.Results {
+			appendResult(result)
+		}
+		s.Calls, s.Results = nil, nil
+	}
+	return "", errTooManyLoops
+}
+
+func (s *LLMToolState) completeCalls(ctx context.Context, l *LLM, calls []LLMToolCall) (string, bool, error) {
+	s.Calls = append(s.Calls, calls...)
+	return "", true, s.execute(ctx, l)
+}
+
+func (l *LLM) recordCompletion(start time.Time, choices, tokens int) error {
+	metrics.APIRequestDuration.WithLabelValues(l.Model).Observe(time.Since(start).Seconds())
+	if choices == 0 {
+		return errors.New("response is empty")
+	}
+	l.Cs.Token += tokens
+	return nil
+}
+
+func (s *LLMToolState) streamRound(ctx context.Context, l *LLM, start time.Time, next func() (LLMStreamChunk, error)) (bool, error) {
+	metrics.APIRequestDuration.WithLabelValues(l.Model).Observe(time.Since(start).Seconds())
+	msg, hasTools, err := receiveLLMStream(ctx, l, start, next, s)
+	if err != nil {
+		return false, err
+	}
+	sendLLMStreamOutput(l, msg, hasTools)
+	return hasTools && len(s.Results) != 0, nil
+}
+
+func retryRequest[T any](ctx context.Context, operation func() (T, error)) (T, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var value T
+	var err error
+
+	times := max(1, conf.BaseConfInfo.LLMRetryTimes)
+	for attempt := range times {
+		value, err = operation()
+		if err == nil {
+			return value, nil
+		}
+		if attempt == times-1 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return value, ctx.Err()
+		case <-time.After(time.Duration(conf.BaseConfInfo.LLMRetryInterval) * time.Millisecond):
+		}
+	}
+	return value, err
+}
+
+func retryLLMRequest[T any](l *LLM, mode string, operation func() (T, error)) (T, error) {
+	if l == nil {
+		return retryRequest(nil, operation)
+	}
+	provider, model := l.txtProviderType(), l.Model
+	value, err := retryRequest(l.Ctx, func() (T, error) {
+		start := time.Now()
+		value, err := operation()
+		outcome := metrics.Outcome(l.Ctx, err)
+		metrics.LLMAttempts.WithLabelValues(provider, model, mode, outcome).Inc()
+		metrics.LLMAttemptDuration.WithLabelValues(provider, model, mode, outcome).Observe(time.Since(start).Seconds())
+		return value, err
+	})
+	if err != nil {
+		logger.ErrorCtx(l.Ctx, "chat request failed", "mode", mode, "updateMsgID", l.MsgId, "err", err)
+	}
+	return value, err
+}

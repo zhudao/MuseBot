@@ -18,9 +18,7 @@ import (
 	"strings"
 	"time"
 
-	cronC "github.com/robfig/cron/v3"
 	"github.com/yincongcyincong/MuseBot/conf"
-	"github.com/yincongcyincong/MuseBot/db"
 	"github.com/yincongcyincong/MuseBot/llm"
 	"github.com/yincongcyincong/MuseBot/logger"
 	clients "github.com/yincongcyincong/MuseBot/mcpclient"
@@ -39,7 +37,6 @@ var (
 	sensitiveConfig = regexp.MustCompile(`(?i)(token|secret|password|passphrase|credential|db_conf|encoding_aes|cert|key_file|ca_file|crt_file|_ak$|_sk$)`)
 )
 
-// isAdminUser reports whether the user may run MuseBot configuration actions.
 func (r *RobotInfo) isAdminUser(userId string) bool {
 	if len(conf.BaseConfInfo.AdminUserIds) == 0 || conf.BaseConfInfo.AdminUserIds["0"] {
 		return false
@@ -47,10 +44,6 @@ func (r *RobotInfo) isAdminUser(userId string) bool {
 	return conf.BaseConfInfo.AdminUserIds[userId]
 }
 
-// executeConversationConfigAction runs a single configuration action. It is
-// exposed to the /task workflow through the bot_config tool; the admin gate
-// is enforced here so every entry path is protected. approve (when non-nil)
-// lets boundary expansions ask the triggering user first.
 func (r *RobotInfo) executeConversationConfigAction(action *param.ConversationConfigAction, userId string, approve llm.TaskApprovalFunc) (string, error) {
 	if action == nil {
 		return "", fmt.Errorf("empty action")
@@ -197,11 +190,6 @@ func setConversationConfigField(target interface{}, key string, value json.RawMe
 	return fmt.Errorf("unknown config key %q", key)
 }
 
-// coerceConfigValue repairs scalar type mismatches that models produce
-// frequently: booleans and numbers quoted as strings ("false", "10"), and
-// string fields receiving unquoted scalars (5, true). Values that do not
-// match the target kind are returned unchanged so the decoder reports the
-// original error.
 func coerceConfigValue(value json.RawMessage, kind reflect.Kind) json.RawMessage {
 	trimmed := bytes.TrimSpace(value)
 	if len(trimmed) == 0 {
@@ -235,7 +223,7 @@ func coerceConfigValue(value json.RawMessage, kind reflect.Kind) json.RawMessage
 		return json.RawMessage(text)
 	case reflect.String:
 		if trimmed[0] == '"' {
-			return value // already a JSON string
+			return value
 		}
 		var raw interface{}
 		if err := json.Unmarshal(trimmed, &raw); err != nil {
@@ -417,7 +405,6 @@ func readMCPConfig() (*mcpParam.McpClientGoConfig, error) {
 }
 
 func writeMCPConfig(config *mcpParam.McpClientGoConfig) error {
-	config.ClearDescriptions()
 	data, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
 		return err
@@ -461,8 +448,6 @@ func (r *RobotInfo) executeSkillAction(action *param.ConversationConfigAction, a
 		}
 		return "created and loaded skill " + action.Name, nil
 	case "delete":
-		// deleting skill directories is destructive, so it always goes
-		// through the interactive approval flow
 		name := strings.TrimSpace(action.Name)
 		if approve == nil {
 			return "", fmt.Errorf("skill deletion requires user approval")
@@ -504,8 +489,6 @@ func (r *RobotInfo) executeConversationCommandAction(action *param.ConversationC
 	if err != nil {
 		return "", err
 	}
-	// an unapproved command triggers an interactive approval: the user can
-	// add it to the allowlist and run it right away
 	if !conf.IsCommandAllowed(executable) {
 		if approve == nil {
 			return "", fmt.Errorf("command %q is not allowed; add it to the startup allowlist (ALLOWED_COMMANDS or -allowed_commands) to permit it", action.Args[0])
@@ -599,12 +582,8 @@ func conversationFileRoot() (string, error) {
 	return filepath.EvalSymlinks(root)
 }
 
-// errConversationPathOutsideRoots marks paths outside every allowed root so
-// callers can offer an interactive approval to add the path as a new root.
 var errConversationPathOutsideRoots = errors.New("path must stay inside the allowed file operation roots")
 
-// conversationFileRoots returns the evaluated absolute sandbox roots: the
-// configured file root plus the roots approved at runtime.
 func conversationFileRoots() ([]string, error) {
 	configured := conf.AllowedPathRoots()
 	if len(configured) == 0 {
@@ -617,7 +596,6 @@ func conversationFileRoots() ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		// the configured root is created on demand; runtime roots must exist
 		if index == 0 {
 			if err := os.MkdirAll(absoluteRoot, 0755); err != nil {
 				return nil, err
@@ -645,8 +623,6 @@ func secureConversationFilePath(path string, mustExist bool) (string, error) {
 	if !filepath.IsAbs(absolutePath) {
 		absolutePath = filepath.Join(roots[0], absolutePath)
 	}
-	// resolve symlinked ancestors (e.g. /var -> /private/var) before the
-	// prefix match; symlinks inside a root are still rejected below
 	evaluatedPath := utils.EvalExistingPathPrefix(absolutePath)
 	root := roots[0]
 	inside := false
@@ -698,149 +674,6 @@ func conversationPathInsideRoot(root, path string) bool {
 		return false
 	}
 	return relativePath != ".." && !strings.HasPrefix(relativePath, ".."+string(filepath.Separator))
-}
-
-func (r *RobotInfo) executeConversationCronAction(action *param.ConversationConfigAction, userId string) (string, error) {
-	switch action.Operation {
-	case "create":
-		if action.Cron == "" || action.Prompt == "" {
-			return "", fmt.Errorf("cron expression and prompt are required")
-		}
-		cronID, err := r.InsertCron(action.Cron, action.Prompt)
-		if err != nil {
-			return "", err
-		}
-		// the id is what later delete/update calls need, so the model must see it
-		return fmt.Sprintf("created cron task %d (cron: %s, prompt: %s)", cronID, action.Cron, action.Prompt), nil
-	case "list":
-		crons, err := db.GetCronsByPage(1, 20, "", userId)
-		if err != nil {
-			return "", err
-		}
-		data, err := json.Marshal(crons)
-		if err != nil {
-			return "", err
-		}
-		return string(data), nil
-	case "get":
-		return r.getConversationCron(action.ID.Int64())
-	case "update":
-		return r.updateConversationCron(action)
-	case "enable", "disable":
-		return r.setConversationCronStatus(action.ID.Int64(), action.Operation == "enable")
-	case "delete":
-		cronID := action.ID.Int64()
-		cronInfo, err := r.getConversationCronInfo(cronID)
-		if err != nil {
-			return "", err
-		}
-		if err := db.DeleteCronByID(cronID); err != nil {
-			return "", err
-		}
-		removeConversationCronSchedule(cronInfo)
-		return fmt.Sprintf("deleted cron task %d", cronID), nil
-	case "clear":
-		crons, err := db.GetCronsByPage(1, 1000, "", userId)
-		if err != nil {
-			return "", err
-		}
-		if err := db.DeleteCronByCreateBy(userId, ""); err != nil {
-			return "", err
-		}
-		for _, cronInfo := range crons {
-			removeConversationCronSchedule(&cronInfo)
-		}
-		return "cleared your cron tasks", nil
-	default:
-		return "", fmt.Errorf("unsupported cron operation %q", action.Operation)
-	}
-}
-
-func (r *RobotInfo) getConversationCron(id int64) (string, error) {
-	cronInfo, err := db.GetCronByID(id)
-	if err != nil {
-		return "", err
-	}
-	data, err := json.Marshal(cronInfo)
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
-func (r *RobotInfo) getConversationCronInfo(id int64) (*db.Cron, error) {
-	if id == 0 {
-		return nil, fmt.Errorf("cron id is required")
-	}
-	return db.GetCronByID(id)
-}
-
-func (r *RobotInfo) updateConversationCron(action *param.ConversationConfigAction) (string, error) {
-	cronInfo, err := r.getConversationCronInfo(action.ID.Int64())
-	if err != nil {
-		return "", err
-	}
-	if action.Cron != "" {
-		cronInfo.CronSpec = action.Cron
-	}
-	if action.Prompt != "" {
-		cronInfo.Prompt = action.Prompt
-	}
-	if action.Name != "" {
-		cronInfo.CronName = action.Name
-	}
-	if action.Command != "" {
-		cronInfo.Command = action.Command
-	}
-	if err := db.UpdateCron(cronInfo.ID, cronInfo.CronName, cronInfo.CronSpec, cronInfo.TargetID,
-		cronInfo.GroupID, cronInfo.Command, cronInfo.Prompt, cronInfo.Type); err != nil {
-		return "", err
-	}
-	removeConversationCronSchedule(cronInfo)
-	if cronInfo.Status == 1 {
-		updated, err := db.GetCronByID(cronInfo.ID)
-		if err != nil {
-			return "", err
-		}
-		if err := AddCron(updated); err != nil {
-			return "", err
-		}
-	}
-	return fmt.Sprintf("updated cron task %d", action.ID), nil
-}
-
-func (r *RobotInfo) setConversationCronStatus(id int64, enabled bool) (string, error) {
-	cronInfo, err := r.getConversationCronInfo(id)
-	if err != nil {
-		return "", err
-	}
-	status := 0
-	if enabled {
-		status = 1
-	}
-	if cronInfo.Status == status {
-		return fmt.Sprintf("cron task %d already has status %d", id, status), nil
-	}
-	if err := db.UpdateCronStatus(id, status); err != nil {
-		return "", err
-	}
-	removeConversationCronSchedule(cronInfo)
-	if enabled {
-		updated, err := db.GetCronByID(id)
-		if err != nil {
-			return "", err
-		}
-		if err := AddCron(updated); err != nil {
-			return "", err
-		}
-	}
-	return fmt.Sprintf("cron task %d status set to %d", id, status), nil
-}
-
-func removeConversationCronSchedule(cronInfo *db.Cron) {
-	if Cron != nil && cronInfo.Status == 1 && cronInfo.CronJobId > 0 {
-		Cron.Remove(cronC.EntryID(cronInfo.CronJobId))
-	}
 }
 
 func (r *RobotInfo) ChatIdValue() string {

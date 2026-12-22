@@ -1,4 +1,3 @@
-// Package websearch implements the built-in web_search task tool.
 package websearch
 
 import (
@@ -46,13 +45,12 @@ var providers = map[string]provider{
 	"specstream": specstream.search,
 	"keenable":   keenable.search,
 	"sofya":      sofya.search,
+	"searchapi":  searchAPI.search,
 	"webrouter":  webRouterSearch,
 }
 
-// Providers returns the available search backends for configuration help.
 func Providers() []string { return slices.Sorted(maps.Keys(providers)) }
 
-// Search returns the JSON payload consumed by the task agent.
 func Search(ctx context.Context, name string, req Request) (string, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	switch name {
@@ -72,10 +70,7 @@ func Search(ctx context.Context, name string, req Request) (string, error) {
 	if utf8.RuneCountInString(req.Query) > maxQueryRunes {
 		return "", fmt.Errorf("query exceeds %d characters", maxQueryRunes)
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 	results, err := run(ctx, req)
 	if err != nil {
@@ -85,7 +80,13 @@ func Search(ctx context.Context, name string, req Request) (string, error) {
 	return string(data), err
 }
 
-// normalize filters each backend's results before deciding whether to fall back.
+func withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
 func normalize(items []Result) []Result {
 	results := make([]Result, 0, maxResults)
 	seen := make(map[string]bool)

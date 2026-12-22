@@ -2,6 +2,13 @@
 
 This document guides you on configuring the **`MCP_CONF_PATH`** environment variable when using the Go binary of the **`MuseBot`** project. This allows you to use a custom MCP server configuration.
 
+### Multiple MCP servers with the same tools
+
+Give each entry in `mcpServers` a distinct name, such as `grafana-one` and `grafana-two`. Use `description` to explain which environment each server connects to. The model sees names and descriptions, so keep credentials out of them.
+
+- With `USE_TOOLS=true`, ordinary chat receives all enabled external MCP tools. For example, `mcp__grafana-one__lookup` and `mcp__grafana-two__lookup` both call `lookup` on the selected server. Long or special names get a short alias. MuseBot rejects ambiguous bare names.
+- With `USE_TOOLS=false`, ordinary chat omits these tools. Use `/task` or `/mcp` to select a server by name and description. Each execution step receives only the selected server's tools. Both commands share a planner that can use recent conversation history when enabled, subject to context and expiry limits.
+
 ### 1. Create the MCP Configuration File
 
 First, you'll need to create a JSON file that defines your MCP servers. Here's an example configuration, including settings for GitHub, Playwright, Amap (amap-mcp-server), and Amap Maps (amap-maps) MCP servers. You can modify this file to suit your specific needs.
@@ -51,49 +58,17 @@ First, you'll need to create a JSON file that defines your MCP servers. Here's a
 
 Save this file to a directory of your choice. For instance, you might name it **`mcp_config.json`** and place it in the project's root directory.
 
-### 2. Set the `MCP_CONF_PATH` Environment Variable
+### 2. Run locally
 
-For Go binaries, setting the **`MCP_CONF_PATH`** environment variable is straightforward. The main goal is to ensure the environment variable is correctly set *before* running the binary.
+Set `MCP_CONF_PATH` to the configuration file before starting MuseBot.
 
-#### Method 1: Set in the Command Line (Temporary)
-
-If you just need to run the binary temporarily for testing, you can set the environment variable directly in your command line before execution:
-
-**Linux/macOS:**
-
-```bash
-export MCP_CONF_PATH=/path/to/your/mcp_config.json
-./MuseBot # Assuming this is your Go binary
+```sh
+MCP_CONF_PATH=/path/to/mcp_config.json ./MuseBot
 ```
 
-#### Method 2: Set in Docker Compose or Dockerfile (If Using Docker)
+### 3. Docker
 
-If you're deploying **`MuseBot`** using Docker, you can set the environment variable in `Dockerfile`.
-
-
-**Setting in `Dockerfile`:**
-
-```dockerfile
-# ... other Dockerfile instructions ...
-
-COPY mcp_config.json /app/mcp_config.json
-
-ENV MCP_CONF_PATH /app/mcp_config.json
-
-# ... other Dockerfile instructions ...
-```
-
-### 3. Run the `MuseBot` Go Binary
-
-After setting the **`MCP_CONF_PATH`** environment variable, you can run the **`MuseBot`** Go binary as usual. The project will load your specified MCP configuration file and will be able to use the MCP servers defined within it.
-
-For example:
-
-```bash
-./MuseBot
-```
-
-Your **`MuseBot`** should now be able to interact with your configured MCP servers.
+Save the configuration as `mcp.json` in a dedicated host directory. Add `-v /path/to/mcp:/app/conf/mcp` to the [Docker command](../../README.md#deploy-with-docker). Give the container user `appuser` read access and grant write access only if you edit MCP settings through MuseBot. Keep credentials out of the image.
 
 ---
 

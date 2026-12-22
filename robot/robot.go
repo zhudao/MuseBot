@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -17,7 +16,6 @@ import (
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/google/uuid"
-	cron "github.com/robfig/cron/v3"
 	"github.com/sashabaranov/go-openai"
 	"github.com/yincongcyincong/MuseBot/conf"
 	"github.com/yincongcyincong/MuseBot/db"
@@ -34,10 +32,7 @@ const (
 	AudioMsgLen = 600
 )
 
-var (
-	smartModeReg = regexp.MustCompile(`\{\s*(?:"cron"\s*:\s*".*?"\s*,\s*"prompt"\s*:\s*".*?"\s*,\s*)?"command"\s*:\s*".*?"\s*\}`)
-	Cron         *cron.Cron
-)
+var smartModeReg = regexp.MustCompile(`\{\s*(?:"cron"\s*:\s*".*?"\s*,\s*"prompt"\s*:\s*".*?"\s*,\s*)?"command"\s*:\s*".*?"\s*\}`)
 
 type MsgChan struct {
 	NormalMessageChan chan *param.MsgInfo
@@ -53,13 +48,8 @@ type RobotInfo struct {
 	Cancel context.CancelFunc
 	Robot  Robot
 
-	// turnFailed marks the current LLM turn as failed so the runLLM wrapper
-	// reports the error reaction; written only by ExecLLM's goroutine.
 	turnFailed bool
 
-	// concurrent-chat slot accounting: TalkingPreCheck acquires one slot per
-	// turn; async flows (runLLM, sendMultiAgent) defer the release until the
-	// turn actually completes instead of when the callback returns
 	chatSlotAcquired bool
 	chatSlotReleased bool
 	chatSlotDeferred bool
@@ -113,9 +103,6 @@ type Robot interface {
 	sendMedia(media []byte, contentType, sType string) error
 }
 
-// baseRobot carries the per-message state shared by every platform robot.
-// Platforms embed it and keep only the accessors whose source field differs
-// (e.g. getPerMsgLen, or getUserName on Web).
 type baseRobot struct {
 	Command      string
 	Prompt       string
@@ -135,7 +122,6 @@ func (b *baseRobot) setImage(image []byte)     { b.ImageContent = image }
 func (b *baseRobot) getDoc() *param.DocInfo    { return b.DocContent }
 func (b *baseRobot) setDoc(doc *param.DocInfo) { b.DocContent = doc }
 
-// mediaKind selects which generation flow generateMedia runs.
 type mediaKind int
 
 const (
@@ -143,10 +129,6 @@ const (
 	mediaVideo
 )
 
-// generateMedia is the shared /photo and /video flow: validate the prompt, fall
-// back to the latest chat image for edit_photo, create the media, send it via
-// robot.sendMedia and save the record. Platform wrappers keep their own
-// pre-checks (feature gates, thinking message, prompt rewrite) around this.
 func (r *RobotInfo) generateMedia(robot Robot, m mediaKind) {
 	chatId, msgId, _ := r.GetChatIdAndMsgIdAndUserID()
 
@@ -196,9 +178,6 @@ func (r *RobotInfo) generateMedia(robot Robot, m mediaKind) {
 	r.saveRecord(content, lastImageContent, recordType, totalToken)
 }
 
-// runLLM builds the response channel, then runs the LLM request and the reply
-// pump in the background. streaming opts into the streaming channel when
-// IsStreaming is enabled; audioFormat is the voice format HandleUpdate renders.
 func (r *RobotInfo) runLLM(robot Robot, audioFormat string, streaming bool) {
 	var msgChan *MsgChan
 	if streaming && conf.BaseConfInfo.IsStreaming {
@@ -212,8 +191,6 @@ func (r *RobotInfo) runLLM(robot Robot, audioFormat string, streaming bool) {
 	}
 
 	stop := r.startTurnSignals()
-	// the turn outlives the TalkingPreCheck callback; release the chat slot
-	// when the LLM exchange finishes
 	r.deferChatSlotRelease()
 
 	consumerDone := make(chan struct{})
@@ -226,9 +203,6 @@ func (r *RobotInfo) runLLM(robot Robot, audioFormat string, streaming bool) {
 		r.ExecLLM(robot.getPrompt(), msgChan)
 		r.finishTurnSignals(stop, r.turnFailed)
 	}()
-	// every message owns a 30-minute ctx (NewRobot); release it once the reply
-	// pump has drained the channels — nothing ever called Cancel before, so
-	// every message leaked its ctx and timer until the timeout fired
 	go func() {
 		<-consumerDone
 		r.releaseChatSlot()
@@ -286,9 +260,6 @@ func (r *RobotInfo) Exec() {
 	}
 }
 
-// ackDocument logs every received document and replies immediately so the
-// user feels the document arrived; the LLM handles it automatically right
-// after (a lone document is analyzed, a document with text answers it).
 func (r *RobotInfo) ackDocument() {
 	doc := r.Robot.getDoc()
 	if doc == nil {
@@ -343,7 +314,6 @@ func (r *RobotInfo) GetChatIdAndMsgIdAndUserID() (string, string, string) {
 	return r.Robot.messageIDs()
 }
 
-// GetPlatform scopes chat IDs to their platform when storing media.
 func (r *RobotInfo) GetPlatform() string {
 	if r.Robot == nil {
 		return "unknown"
@@ -351,8 +321,6 @@ func (r *RobotInfo) GetPlatform() string {
 	return r.Robot.platform()
 }
 
-// mediaFolder is the per-conversation folder under data/media/ holding the
-// images and documents exchanged in this chat.
 func (r *RobotInfo) mediaFolder() string {
 	chatId, _, _ := r.GetChatIdAndMsgIdAndUserID()
 	return r.GetPlatform() + "_" + utils.SanitizeChatId(chatId)
@@ -412,7 +380,6 @@ func StartRobot() {
 	startChannels(ctx)
 }
 
-// checkUserAllow check use can use telegram bot or not
 func (r *RobotInfo) checkUserAllow(userId string) bool {
 	if len(conf.BaseConfInfo.AllowedUserIds) == 0 {
 		return true
@@ -440,7 +407,6 @@ func (r *RobotInfo) checkGroupAllow(chatId string) bool {
 	return false
 }
 
-// checkUserTokenExceed check use token exceeded
 func (r *RobotInfo) checkUserTokenExceed(chatId string, msgId string, userId string) bool {
 	if conf.BaseConfInfo.TokenPerUser <= 0 {
 		return false
@@ -481,9 +447,6 @@ func (r *RobotInfo) GetAudioContent(audioContent []byte) (string, error) {
 		logger.WarnCtx(r.Ctx, "AddRecordContent err", "err", err)
 	}
 
-	// the transcript is valid; persisting it is best-effort and its failures
-	// are logged above — returning them here made callers drop the transcript
-	// and echo a raw DB error at the user
 	return answer, nil
 }
 
@@ -509,8 +472,6 @@ func (r *RobotInfo) TalkingPreCheck(f func()) {
 		return
 	}
 
-	// check user chat exceed max count; a rejected check does not increment
-	// the counter, so it must not decrement it either
 	if utils.CheckUserChatExceed(userId) {
 		r.SendMsg(chatId, i18n.GetMessage("chat_exceed", nil),
 			msgId, tgbotapi.ModeMarkdown, nil)
@@ -520,27 +481,18 @@ func (r *RobotInfo) TalkingPreCheck(f func()) {
 	r.chatSlotAcquired = true
 	f()
 
-	// synchronous f() bodies are done here; async paths (runLLM,
-	// sendMultiAgent) marked the slot deferred and release it when the
-	// turn completes
 	if !r.chatSlotDeferred {
 		r.releaseChatSlot()
-		// the synchronous turn is fully done: release the message ctx now
-		// instead of letting its 30-minute timer run out on its own
 		r.Cancel()
 	}
 }
 
-// deferChatSlotRelease hands the chat-slot release over to the turn's
-// completion goroutine, for flows that outlive the TalkingPreCheck callback
 func (r *RobotInfo) deferChatSlotRelease() {
 	if r.chatSlotAcquired && !r.chatSlotReleased {
 		r.chatSlotDeferred = true
 	}
 }
 
-// releaseChatSlot gives back one concurrent-chat slot; safe to call multiple
-// times and from flows that never acquired a slot (cron replays)
 func (r *RobotInfo) releaseChatSlot() {
 	if !r.chatSlotAcquired || r.chatSlotReleased {
 		return
@@ -574,7 +526,6 @@ func (r *RobotInfo) handleModelUpdate(rm *RobotModel) {
 		}
 		if rm.TxtType != "" {
 			if llmConf.TxtType != rm.TxtType {
-				// keep txt_model matching the new type so the stored pair stays valid
 				llmConf.TxtModel = utils.GetTxtModel(rm.TxtType)
 			}
 			llmConf.TxtType = rm.TxtType
@@ -622,7 +573,6 @@ func (r *RobotInfo) handleModelUpdate(rm *RobotModel) {
 	r.SendMsg(chatId, totalContent, msgId, "", nil)
 }
 
-// ParseCommand extracts command and arguments like /photo xxx
 func ParseCommand(prompt string) (command string, args string) {
 	prompt = strings.TrimSpace(prompt)
 	if len(prompt) == 0 || (prompt[0] != '/' && prompt[0] != '$') {
@@ -636,7 +586,6 @@ func ParseCommand(prompt string) (command string, args string) {
 	return command, args
 }
 
-// Strip exactly one prefix for matching. Callbacks still receive the original command.
 func commandName(cmd string) string {
 	if len(cmd) > 0 && (cmd[0] == '/' || cmd[0] == '$') {
 		return cmd[1:]
@@ -690,13 +639,9 @@ func (r *RobotInfo) ExecCmd(cmd string, defaultFunc func(), modeFunc func(string
 		r.showMode()
 	case param.CronList:
 		r.cronList()
-	case param.CronDel:
-		r.cronDel()
-	case param.CronClear:
-		r.cronClear()
+	case param.CronDel, param.CronClear:
+		r.deleteChatCrons(name)
 	default:
-		// some callers (e.g. slack button handlers) have no sensible default;
-		// calling a nil func here would panic the caller's goroutine
 		if defaultFunc != nil {
 			defaultFunc()
 		}
@@ -720,51 +665,6 @@ func (r *RobotInfo) resolveTaskToolApproval(approved bool) {
 		key = "task_tool_approval_received"
 	}
 	r.SendMsg(chatId, i18n.GetMessage(key, nil), msgId, "", nil)
-}
-
-func (r *RobotInfo) cronList() {
-	chatId, msgId, userId := r.GetChatIdAndMsgIdAndUserID()
-	crons, err := db.GetCronsByPage(1, 10, "", userId)
-	if err != nil {
-		logger.ErrorCtx(r.Ctx, "get crons failed", "err", err)
-		r.SendMsg(chatId, err.Error(), msgId, "", nil)
-		return
-	}
-
-	txt := i18n.GetMessage("cron_list_header", nil)
-	for _, c := range crons {
-		txt += i18n.GetMessage("cron_list_item", map[string]interface{}{
-			"id":        c.ID,
-			"cron_spec": c.CronSpec,
-			"prompt":    c.Prompt,
-			"target":    c.TargetID,
-			"group_id":  c.GroupID,
-		})
-	}
-	r.SendMsg(chatId, txt, msgId, "", nil)
-
-}
-
-func (r *RobotInfo) cronDel() {
-	chatId, msgId, userId := r.GetChatIdAndMsgIdAndUserID()
-	err := db.DeleteCronByCreateBy(userId, r.Robot.getPrompt())
-	if err != nil {
-		logger.ErrorCtx(r.Ctx, "delete cron failed", "err", err)
-		r.SendMsg(chatId, err.Error(), msgId, "", nil)
-		return
-	}
-	r.SendMsg(chatId, i18n.GetMessage("del_cron_success", nil), msgId, "", nil)
-}
-
-func (r *RobotInfo) cronClear() {
-	chatId, msgId, userId := r.GetChatIdAndMsgIdAndUserID()
-	err := db.DeleteCronByCreateBy(userId, "")
-	if err != nil {
-		logger.ErrorCtx(r.Ctx, "clear cron failed", "err", err)
-		r.SendMsg(chatId, err.Error(), msgId, "", nil)
-		return
-	}
-	r.SendMsg(chatId, i18n.GetMessage("clear_cron_success", nil), msgId, "", nil)
 }
 
 func (r *RobotInfo) showMode() {
@@ -810,10 +710,6 @@ func (r *RobotInfo) ExecLLM(msgContent string, msgChan *MsgChan) {
 	content := r.Robot.getPrompt()
 	r.turnFailed = false
 
-	// a received document joins the conversation context: with a prompt the
-	// LLM answers it directly, a lone document gets analyzed automatically.
-	// The wrapped prompt is written back so the record and the replayed
-	// history both carry the document.
 	if doc := r.Robot.getDoc(); doc != nil {
 		r.saveDocRecord(doc, 0)
 		docText, err := rag.ParseDocument(doc.FileName, bytes.NewReader(doc.Content))
@@ -893,9 +789,6 @@ func (r *RobotInfo) ExecLLM(msgContent string, msgChan *MsgChan) {
 		return
 	}
 
-	// consolidate long-term memories in the background once the turn is
-	// recorded; WithoutCancel keeps log_id/user_info values but survives the
-	// turn's ctx teardown.
 	go llm.MaybeConsolidateMemories(context.WithoutCancel(r.Ctx), userId)
 
 }
@@ -909,7 +802,6 @@ func (r *RobotInfo) showStateInfo() {
 		return
 	}
 
-	// get today token
 	now := time.Now()
 	startOfDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	endOfDay := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 999999999, now.Location())
@@ -918,7 +810,6 @@ func (r *RobotInfo) showStateInfo() {
 		logger.WarnCtx(r.Ctx, "get today token fail", "err", err)
 	}
 
-	// get this week token
 	startOf7DaysAgo := now.AddDate(0, 0, -7).Truncate(24 * time.Hour)
 	weekToken, err := db.GetTokenByUserIdAndTime(userId, startOf7DaysAgo.Unix(), endOfDay.Unix())
 	if err != nil {
@@ -978,8 +869,6 @@ func (r *RobotInfo) sendMultiAgent(emptyPromptFunc func()) {
 			return
 		}
 
-		// the image under discussion: the one attached to the task message,
-		// else the latest image in the user's chat context
 		images := make([][]byte, 0)
 		if len(r.Robot.getImage()) > 0 {
 			images = append(images, r.Robot.getImage())
@@ -998,17 +887,12 @@ func (r *RobotInfo) sendMultiAgent(emptyPromptFunc func()) {
 			Cs:        r.cs,
 			Ctx:       r.Ctx,
 			Images:    images,
-			// register the run so the admin flow view can follow it live
-			Tracker: taskflow.StartRun(prompt, userId, chatId),
+			Tracker:   taskflow.StartRun(prompt, userId, chatId),
 			ConfigExecutor: func(action *param.ConversationConfigAction, approve llm.TaskApprovalFunc) (string, error) {
 				return r.executeConversationConfigAction(action, userId, approve)
 			},
 		}
 
-		// QQ and the web consumer stream through the string channel; every
-		// other platform consumes NormalMessageChan. In non-streaming mode the
-		// string channel has no consumer at all, so it must not be used —
-		// otherwise the task blocks forever on its first progress message
 		_, isQQRobot := r.Robot.(*QQRobot)
 		_, isWebRobot := r.Robot.(*Web)
 		if (isQQRobot || isWebRobot) && conf.BaseConfInfo.IsStreaming {
@@ -1017,8 +901,6 @@ func (r *RobotInfo) sendMultiAgent(emptyPromptFunc func()) {
 			dpReq.MessageChan = make(chan *param.MsgInfo)
 		}
 
-		// the task outlives the TalkingPreCheck callback; the goroutine below
-		// releases the chat slot when ExecuteTask finishes
 		r.deferChatSlotRelease()
 
 		consumerDone := make(chan struct{})
@@ -1055,7 +937,6 @@ func (r *RobotInfo) sendMultiAgent(emptyPromptFunc func()) {
 			}
 		}()
 
-		// same as runLLM: release the message ctx once the reply pump drained
 		go func() {
 			<-consumerDone
 			r.releaseChatSlot()
@@ -1166,9 +1047,6 @@ func (r *RobotInfo) GetVoiceBaseTTS(content, encoding string) ([]byte, int, erro
 func (r *RobotInfo) sendVoice(messageChan *MsgChan, encoding string) {
 	chatId, messageId, _ := r.GetChatIdAndMsgIdAndUserID()
 	if messageChan.NormalMessageChan == nil {
-		// streaming producers such as QQ only attach a string channel; consume
-		// it instead of blocking forever on a nil channel, and speak the whole
-		// answer once at the end
 		r.sendVoiceByString(messageChan, encoding)
 		return
 	}
@@ -1191,8 +1069,6 @@ func (r *RobotInfo) sendVoice(messageChan *MsgChan, encoding string) {
 		}
 	}
 
-	// flush the trailing partial message; skip it if the last message was
-	// already Finished and spoken inside the loop
 	if msg == nil || len(msg.Content) == 0 || msg.Finished {
 		return
 	}
@@ -1211,8 +1087,6 @@ func (r *RobotInfo) sendVoice(messageChan *MsgChan, encoding string) {
 	}
 }
 
-// sendVoiceByString consumes a string message channel and speaks its full
-// content in one voice message.
 func (r *RobotInfo) sendVoiceByString(messageChan *MsgChan, encoding string) {
 	chatId, messageId, _ := r.GetChatIdAndMsgIdAndUserID()
 	if messageChan.StrMessageChan == nil {
@@ -1311,8 +1185,6 @@ func (r *RobotInfo) smartMode() bool {
 
 	chatId, msgId, userId := r.GetChatIdAndMsgIdAndUserID()
 
-	// the classifier round-trip can take a while; tell the user why the next
-	// reply is delayed
 	r.SendMsg(chatId, i18n.GetMessage("smart_mode_analyzing", nil), msgId, "", nil)
 
 	smartModeParams := map[string]interface{}{
@@ -1329,8 +1201,6 @@ func (r *RobotInfo) smartMode() bool {
 		llm.WithContext(r.Ctx),
 		llm.WithUtilityModel(),
 	}
-	// only attach an image when there is one: a nil entry would produce a
-	// broken "data:image/unknown;base64," part
 	if img := r.Robot.getImage(); len(img) > 0 {
 		smartOptions = append(smartOptions, llm.WithImages([][]byte{img}))
 	}
@@ -1392,7 +1262,6 @@ func (r *RobotInfo) saveRecord(content, imageContent []byte, recordType, totalTo
 		mode = utils.GetVideoType(db.GetCtxUserInfo(r.Ctx).LLMConfigRaw)
 	}
 
-	// save data record
 	_, err := db.InsertRecordInfo(r.Ctx, &db.Record{
 		UserId:     userId,
 		Question:   r.Robot.getCommand() + " " + r.Robot.getPrompt(),
@@ -1408,16 +1277,11 @@ func (r *RobotInfo) saveRecord(content, imageContent []byte, recordType, totalTo
 	}
 }
 
-// saveMediaContent persists media bytes into the conversation folder under
-// data/media/ and returns the stored relative path; on failure it falls back
-// to the legacy base64 data URI so the record is never lost.
 func (r *RobotInfo) saveMediaContent(content []byte, recordType int) string {
 	if len(content) == 0 {
 		return ""
 	}
 
-	// sniff the bytes themselves: a video record may still carry a source
-	// image in its content column (image-to-video), and vice versa
 	kind, ext := "image", utils.DetectImageFormat(content)
 	if ext == "" || ext == "unknown" {
 		kind, ext = "video", utils.DetectVideoMimeType(content)
@@ -1439,8 +1303,6 @@ func (r *RobotInfo) saveMediaContent(content []byte, recordType int) string {
 	return path
 }
 
-// saveDocRecord stores a received document into the conversation folder and
-// records its path, so a later /doc can pick it up again.
 func (r *RobotInfo) saveDocRecord(doc *param.DocInfo, totalToken int) {
 	_, _, userId := r.GetChatIdAndMsgIdAndUserID()
 
@@ -1466,63 +1328,6 @@ func (r *RobotInfo) saveDocRecord(doc *param.DocInfo, totalToken int) {
 	if err != nil {
 		logger.ErrorCtx(r.Ctx, "insert document record fail", "err", err)
 	}
-}
-
-func (r *RobotInfo) InsertCron(cron, prompt string) (int64, error) {
-	var err error
-	var id int64
-	chatId, _, userId := r.GetChatIdAndMsgIdAndUserID()
-	targetId, groupId, t := "", "", ""
-	switch r.Robot.(type) {
-	case *PersonalQQRobot:
-		q := r.Robot.(*PersonalQQRobot)
-		q.Robot.GetChatIdAndMsgIdAndUserID()
-		if q.Msg.MessageType != "group" {
-			targetId = userId
-		} else {
-			groupId = q.Msg.GroupId
-		}
-		t = param.PersonalQQ
-	case *TelegramRobot:
-		te := r.Robot.(*TelegramRobot)
-		if te.Update.Message.Chat.Type == "private" {
-			targetId = userId
-		} else {
-			groupId = strconv.Itoa(int(te.Update.Message.Chat.ID))
-		}
-		t = param.Telegram
-	case *LarkRobot:
-		targetId = chatId
-		t = param.Lark
-	case *SlackRobot:
-		targetId = chatId
-		t = param.Slack
-	case *WechatRobot:
-		targetId = chatId
-		t = param.Wechat
-	case *ComWechatRobot:
-		targetId = chatId
-		t = param.ComWechat
-	}
-
-	if t == "" {
-		return 0, errors.New("unsupported robot type")
-	}
-
-	id, err = db.InsertCron(fmt.Sprintf("%s cron task", r.Robot.getUserName()), cron, targetId,
-		groupId, "", prompt, t, userId)
-	if err != nil {
-		logger.ErrorCtx(r.Ctx, "insert cron fail", "err", err)
-		return 0, err
-	}
-
-	cronInfo, err := db.GetCronByID(id)
-	if err != nil {
-		logger.ErrorCtx(r.Ctx, "get cron by id fail", "err", err)
-		return 0, err
-	}
-
-	return id, AddCron(cronInfo)
 }
 
 func (r *RobotInfo) splitText(text string) []string {
@@ -1579,8 +1384,6 @@ func (r *RobotInfo) sendText(messageChan *MsgChan) {
 			}
 		}
 
-		// flush the trailing partial message; skip it if the last message was
-		// already Finished and sent inside the loop
 		if msg != nil && !msg.Finished {
 			r.SendMarkdownMsg(msg)
 		}

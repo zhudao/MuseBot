@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,7 +15,6 @@ import (
 	"github.com/yincongcyincong/MuseBot/param"
 )
 
-// fakeProvider is a stand-in OpenAI-compatible endpoint recording requests.
 type fakeProvider struct {
 	server    *httptest.Server
 	hits      int
@@ -42,7 +42,6 @@ func newFakeProvider(t *testing.T, status int) *fakeProvider {
 	return fp
 }
 
-// routeProvider points a provider type at a fake server for the test.
 func routeProvider(t *testing.T, provider string, fp *fakeProvider) {
 	t.Helper()
 	prev, hadPrev := openaiEndpoints[provider]
@@ -59,7 +58,6 @@ func routeProvider(t *testing.T, provider string, fp *fakeProvider) {
 	})
 }
 
-// patchConf saves and restores the conf fields these tests touch.
 func patchConf(t *testing.T, failover bool, chain string, retryTimes int) {
 	t.Helper()
 	prevFailover, prevChain := conf.BaseConfInfo.EnableFailover, conf.BaseConfInfo.FailoverProviders
@@ -81,7 +79,6 @@ func patchConf(t *testing.T, failover bool, chain string, retryTimes int) {
 	})
 }
 
-// newChatLLM builds an LLM whose user config resolves to the openai type.
 func newChatLLM(t *testing.T) *LLM {
 	t.Helper()
 	ctx := context.WithValue(context.Background(), "user_info",
@@ -106,14 +103,11 @@ func TestFailoverOnServerError(t *testing.T) {
 	assert.Equal(t, 1, primary.hits)
 	assert.Equal(t, 1, backup.hits)
 	assert.Equal(t, "ok", l.WholeContent)
-	// the fallback rung runs on the provider's default model
 	assert.Equal(t, param.ModelGemini38Flash, backup.lastModel)
 	assert.Equal(t, param.Gemini, l.providerOverride)
 }
 
 func TestFailoverSkipsRetriesOnAuthError(t *testing.T) {
-	// 401 cannot be retried into success: the outer loop must stop early.
-	// With LLMRetryTimes=2 the primary sees 2 hits (inner retry only), not 4.
 	patchConf(t, true, param.Gemini, 2)
 	primary := newFakeProvider(t, http.StatusUnauthorized)
 	backup := newFakeProvider(t, http.StatusOK)
@@ -156,7 +150,6 @@ func TestFailoverAbortsOnCtxCancel(t *testing.T) {
 }
 
 func TestFailoverNoChainAvailable(t *testing.T) {
-	// explicit chain is empty and no other provider has a token
 	patchConf(t, true, "", 1)
 	primary := newFakeProvider(t, http.StatusInternalServerError)
 	routeProvider(t, param.OpenAi, primary)
@@ -193,17 +186,14 @@ func TestCanFailoverGuards(t *testing.T) {
 	assert.False(t, l.canFailover())
 	conf.BaseConfInfo.EnableFailover = true
 
-	// utility requests pin their provider, no failover
 	l.providerOverride = param.Gemini
 	assert.False(t, l.canFailover())
 	l.providerOverride = ""
 
-	// custom protocol clients cannot migrate messages mid-turn
 	l.LLMClient = &OllamaReq{}
 	assert.False(t, l.canFailover())
 	l.LLMClient = &OpenAIReq{}
 
-	// mid-stream output was already delivered, restarting would duplicate it
 	conf.BaseConfInfo.IsStreaming = true
 	l.WholeContent = "partial"
 	assert.False(t, l.canFailover())
@@ -253,4 +243,44 @@ func TestUtilityModelNoopWhenUnconfigured(t *testing.T) {
 	l := NewLLM(WithUtilityModel(), WithContext(ctx))
 	assert.Empty(t, l.providerOverride)
 	assert.Empty(t, l.modelOverride)
+}
+
+func TestFailoverContinuesAfterFirstBackup(t *testing.T) {
+	patchConf(t, true, param.Gemini+":backup-1,"+param.DeepSeek+":backup-2", 1)
+	primary := newFakeProvider(t, http.StatusServiceUnavailable)
+	first := newFakeProvider(t, http.StatusTooManyRequests)
+	second := newFakeProvider(t, http.StatusOK)
+	routeProvider(t, param.OpenAi, primary)
+	routeProvider(t, param.Gemini, first)
+	routeProvider(t, param.DeepSeek, second)
+
+	l := newChatLLM(t)
+	assert.NoError(t, l.sendWithFailover())
+	assert.Equal(t, 1, primary.hits)
+	assert.Equal(t, 1, first.hits)
+	assert.Equal(t, "backup-1", first.lastModel)
+	assert.Equal(t, 1, second.hits)
+	assert.Equal(t, "backup-2", second.lastModel)
+	assert.Equal(t, "ok", l.WholeContent)
+	assert.Len(t, l.MessageChan, 1)
+}
+
+func TestFailoverStopsAfterBackupStreamsContent(t *testing.T) {
+	patchConf(t, true, param.Gemini+","+param.DeepSeek, 1)
+	conf.BaseConfInfo.IsStreaming = true
+	primary := newFakeProvider(t, http.StatusServiceUnavailable)
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\ndata: invalid\n\n")
+	}))
+	defer first.Close()
+	second := newFakeProvider(t, http.StatusOK)
+	routeProvider(t, param.OpenAi, primary)
+	routeProvider(t, param.Gemini, &fakeProvider{server: first})
+	routeProvider(t, param.DeepSeek, second)
+
+	l := newChatLLM(t)
+	assert.Error(t, l.sendWithFailover())
+	assert.Equal(t, "partial", l.WholeContent)
+	assert.Zero(t, second.hits)
 }

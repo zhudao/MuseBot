@@ -14,20 +14,32 @@ import (
 	"github.com/yincongcyincong/MuseBot/param"
 )
 
-func TestSyncToolRoundsStopAtLimit(t *testing.T) {
-	for _, provider := range []string{"openai", "ollama"} {
-		t.Run(provider, func(t *testing.T) {
+func TestToolRoundsStopAtLimit(t *testing.T) {
+	for _, tc := range []struct {
+		provider string
+		stream   bool
+	}{
+		{param.OpenAi, false}, {param.OpenAi, true}, {param.Ollama, false}, {param.Ollama, true},
+	} {
+		t.Run(fmt.Sprintf("%s/stream=%t", tc.provider, tc.stream), func(t *testing.T) {
 			patchConf(t, false, "", 2)
+			conf.BaseConfInfo.IsStreaming = tc.stream
 			hits := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits++
 				message := map[string]any{"role": "assistant", "content": "done"}
-				// A finite fixture also makes a missing limit fail promptly.
 				if hits <= MostLoop+1 {
 					message = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
 						"id": fmt.Sprintf("call_%d", hits), "type": "function",
 						"function": map[string]any{"name": "missing_test_tool", "arguments": "{}"},
 					}}}
+				}
+				if tc.stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					delta, err := json.Marshal(message)
+					assert.NoError(t, err)
+					fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":%s}]}\n\ndata: [DONE]\n\n", delta)
+					return
 				}
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(map[string]any{
@@ -39,7 +51,7 @@ func TestSyncToolRoundsStopAtLimit(t *testing.T) {
 			routeProvider(t, param.OpenAi, &fakeProvider{server: server})
 			l := newChatLLM(t)
 			l.MessageChan = nil
-			if provider == "ollama" {
+			if tc.provider == param.Ollama {
 				previousURL := conf.BaseConfInfo.OllamaUrl
 				conf.BaseConfInfo.OllamaUrl = server.URL + "/"
 				t.Cleanup(func() { conf.BaseConfInfo.OllamaUrl = previousURL })

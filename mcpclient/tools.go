@@ -2,6 +2,7 @@ package clients
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 
 	"github.com/cohesion-org/deepseek-go"
@@ -11,8 +12,6 @@ import (
 	"google.golang.org/genai"
 )
 
-// ResultString renders a tool result as the string fed back to the LLM: text
-// contents are concatenated, other content types are JSON-encoded.
 func ResultString(result *mcp.CallToolResult) string {
 	if result == nil {
 		return ""
@@ -31,9 +30,6 @@ func ResultString(result *mcp.CallToolResult) string {
 	return res.String()
 }
 
-// inputSchemaParts extracts the properties and required parameter names from
-// a tool input schema. On the client side the SDK decodes the server's JSON
-// Schema into a generic map, so this walks that map.
 func inputSchemaParts(schema any) (map[string]any, []string) {
 	root, ok := schema.(map[string]any)
 	if !ok {
@@ -56,9 +52,8 @@ func inputSchemaParts(schema any) (map[string]any, []string) {
 	return props, required
 }
 
-// ToolSet holds the provider representations of the same MCP tools.
-// Published tool sets are read-only.
 type ToolSet struct {
+	routes        map[string]toolRoute
 	DeepseekTools []deepseek.Tool
 	VolTools      []*model.Tool
 	OpenAITools   []openai.Tool
@@ -66,13 +61,18 @@ type ToolSet struct {
 }
 
 func (s *ToolSet) Append(other ToolSet) {
+	if len(other.routes) != 0 {
+		if s.routes == nil {
+			s.routes = make(map[string]toolRoute)
+		}
+		maps.Copy(s.routes, other.routes)
+	}
 	s.DeepseekTools = append(s.DeepseekTools, other.DeepseekTools...)
 	s.VolTools = append(s.VolTools, other.VolTools...)
 	s.OpenAITools = append(s.OpenAITools, other.OpenAITools...)
 	s.GeminiTools = append(s.GeminiTools, other.GeminiTools...)
 }
 
-// CompileTools translates each input schema once, preserving MCP declaration order.
 func CompileTools(tools []*mcp.Tool) ToolSet {
 	set := ToolSet{
 		DeepseekTools: make([]deepseek.Tool, 0, len(tools)),
@@ -87,7 +87,6 @@ func CompileTools(tools []*mcp.Tool) ToolSet {
 			Type: "function", Function: deepseek.Function{Name: tool.Name, Description: tool.Description, Parameters: &params},
 		})
 		oa := &openai.FunctionDefinition{Name: tool.Name, Description: tool.Description}
-		// OpenAI-compatible providers may reject an empty parameters object.
 		if len(props) > 0 {
 			oa.Parameters = &params
 		}
@@ -98,7 +97,6 @@ func CompileTools(tools []*mcp.Tool) ToolSet {
 				Parameters: map[string]any{"type": "object", "properties": props, "required": required},
 			},
 		})
-		// A schema Gemini cannot decode must not drop the tool for other providers.
 		properties := make(map[string]*genai.Schema)
 		if data, err := json.Marshal(props); err == nil {
 			if err := json.Unmarshal(data, &properties); err != nil {

@@ -6,11 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"os"
-	"os/exec"
-	"strconv"
 	"strings"
-	"time"
 )
 
 const (
@@ -18,7 +14,6 @@ const (
 	webRouterReadMaxBytes = 4 * 1024 * 1024
 )
 
-// WebReadResponse is what the web_read tool returns to the task model.
 type WebReadResponse struct {
 	URL       string `json:"url"`
 	Title     string `json:"title"`
@@ -26,54 +21,20 @@ type WebReadResponse struct {
 	Truncated bool   `json:"truncated,omitempty"`
 }
 
-// WebRouterReadPage runs `webrouter extract` to read one public page as
-// markdown, so a task can read the full text behind a search result instead of
-// its snippet. Like webRouterSearch it uses WEBROUTER_COMMAND when set and a
-// minimal environment without MuseBot's API keys, so only WebRouter's keyless
-// extract backends are used; WebRouter moves to the next keyless backend when
-// one fails. If every backend fails, the error is returned to the task, which
-// still has the search snippets.
 func WebRouterReadPage(ctx context.Context, pageURL string) (string, error) {
 	pageURL = strings.TrimSpace(pageURL)
 	if err := checkWebReadURL(pageURL); err != nil {
 		return "", err
 	}
-	command := strings.Fields(os.Getenv("WEBROUTER_COMMAND"))
-	if len(command) == 0 {
-		command = []string{webRouterDefaultCommand}
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-
-	args := append(append([]string{}, command[1:]...), "extract",
-		"--format", "markdown",
-		"--timeout", strconv.Itoa(int((timeout-5*time.Second)/time.Second)),
-		"--", pageURL)
-	cmd := exec.CommandContext(ctx, command[0], args...)
-	cmd.Env = webRouterCommandEnvironment()
-	stdout := &cappedBuffer{limit: webRouterReadMaxBytes}
-	stderr := &cappedBuffer{limit: webRouterStderrMaxBytes}
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-
-	runErr := cmd.Run()
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", fmt.Errorf("WebRouter extract stopped: %w", ctxErr)
+	data, err := runWebRouter(ctx, "extract", pageURL, webRouterReadMaxBytes, "--format", "markdown")
+	if err != nil {
+		return "", err
 	}
-	if runErr != nil {
-		return "", webRouterError("extract", runErr, stderr.Bytes())
-	}
-	if stdout.overflow {
-		return "", fmt.Errorf("WebRouter extract response exceeds %d bytes", webRouterReadMaxBytes)
-	}
-	return parseWebRouterExtract(pageURL, stdout.Bytes())
+	return parseWebRouterExtract(pageURL, data)
 }
 
-// checkWebReadURL accepts only public http(s) URLs. Local and private hosts are
-// refused before the command runs; a public name that resolves to a private
-// address is not detected here.
 func checkWebReadURL(pageURL string) error {
 	if pageURL == "" {
 		return fmt.Errorf("url is required")
