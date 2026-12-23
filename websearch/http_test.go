@@ -32,6 +32,7 @@ func TestSearchHTTPResponseBoundary(t *testing.T) {
 		{"keenable", "KEENABLE_API_KEY", `{"results":[` + item + `]}`},
 		{"specstream", "SPECSTREAM_API_KEY", `{"data":{"sources":[` + item + `]}}`},
 		{"searchapi", "SEARCHAPI_API_KEY", `{"organic_results":[{"link":"https://example.org","title":"result","snippet":"text"}]}`},
+		{"tinyfish", "TINYFISH_API_KEY", `{"results":[` + item + `]}`},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			t.Setenv(tc.key, "local-test")
@@ -64,6 +65,7 @@ func TestSearchHTTPResponseBoundary(t *testing.T) {
 
 func TestSearchRejectsBeforeTransport(t *testing.T) {
 	t.Setenv("OUTCRAWL_API_KEY", "  ")
+	t.Setenv("TINYFISH_API_KEY", " ")
 	useSearchTransport(t, func(*http.Request) (*http.Response, error) {
 		t.Fatal("invalid search reached transport")
 		return nil, nil
@@ -72,11 +74,62 @@ func TestSearchRejectsBeforeTransport(t *testing.T) {
 		{"disabled", "example", "disabled"},
 		{"unknown", "example", "unknown"},
 		{"outcrawl", "example", "OUTCRAWL_API_KEY"},
+		{"tinyfish", "example", "TINYFISH_API_KEY"},
 		{"outcrawl", " ", "query is required"},
 		{"keenable", strings.Repeat("文", 257), "256"},
 	} {
 		output, err := Search(context.Background(), tc.provider, Request{Query: tc.query})
 		require.ErrorContains(t, err, tc.reason)
 		require.Empty(t, output)
+	}
+}
+
+func TestSearchHTTPRedirects(t *testing.T) {
+	t.Setenv("TINYFISH_API_KEY", "local-test")
+	t.Setenv("KEENABLE_API_KEY", "local-test")
+	for _, tc := range []struct {
+		name, provider, location string
+		requests                 int
+		allowed                  bool
+	}{
+		{"same origin", "tinyfish", "/next", 2, true},
+		{"different host", "tinyfish", "https://other.example/next", 1, false},
+		{"different port", "tinyfish", "https://api.search.tinyfish.ai:8443/next", 1, false},
+		{"downgrade", "tinyfish", "http://api.search.tinyfish.ai/next", 1, false},
+		{"redirect limit", "tinyfish", "/loop", 10, false},
+		{"other provider", "keenable", "https://other.example/next", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			useSearchTransport(t, func(r *http.Request) (*http.Response, error) {
+				requests++
+				if r.Body != nil {
+					defer r.Body.Close()
+				}
+				require.LessOrEqual(t, requests, tc.requests)
+				require.Equal(t, "local-test", r.Header.Get("X-API-Key"))
+				if r.URL.Path == "/next" {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader(`{"results":[{"url":"https://example.org"}]}`)),
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusTemporaryRedirect,
+					Header:     http.Header{"Location": {tc.location}},
+					Body:       io.NopCloser(strings.NewReader(`{"message":"private response"}`)),
+				}, nil
+			})
+			output, err := Search(t.Context(), tc.provider, Request{Query: "example"})
+			require.Equal(t, tc.requests, requests)
+			if tc.allowed {
+				require.NoError(t, err)
+				require.Contains(t, output, "https://example.org")
+				return
+			}
+			require.Empty(t, output)
+			require.ErrorContains(t, err, "redirect refused")
+			require.NotContains(t, err.Error(), "private response")
+		})
 	}
 }
