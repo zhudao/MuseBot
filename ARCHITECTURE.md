@@ -32,7 +32,7 @@
 | `register` | etcd 服务注册 |
 | `metrics` | Prometheus 指标定义 |
 | `param` | 常量、枚举（平台类型、模型名）、错误码 |
-| `i18n` / `logger` / `utils` | 国际化 / 日志 / 工具函数 |
+| `i18n` / `logger` / `utils` | 国际化 / 日志（写入前隐藏 Telegram 令牌，启动配置日志隐藏密钥）/ 工具函数 |
 | `admin` | 独立后台：`conf`/`db`/`controller`/`checkpoint` |
 
 <a id="channels"></a>
@@ -165,6 +165,9 @@ robot.RobotInfo.Exec ──► 白名单/建档/校验/smartMode
 - Cron：`/cron/create|update|update_status|delete|list`
 - 平台回调：`/com/wechat`、`/wechat`、`/qq`、`/onebot`、`/communicate`（Web API，SSE 流式）
 - 运维：`/metrics`、`/pong`（健康检查）、`/dashboard`、`/image`
+- OpenAI 兼容：`/v1/chat/completions`、`/v1/models`
+
+[OpenAI 兼容接口](http/openai_compat.go) 不走管理接口的本机限制，改用 `openai_api_keys` 中的 Bearer 密钥鉴权，未配置密钥时返回 404。每个密钥对应用户 `openai_api:<名称>`，沿用该用户的服务商、额度（`token_per_user`）和并发上限（`max_user_chat`），请求里的 `model` 只覆盖本次的文本模型。[llm.Complete](llm/completion.go) 只发送客户端传入的消息，不拼接服务端历史、长期记忆、人设和知识库，也不写聊天记录。工具只开放内置 `web_search`，需要 `use_tools` 且搜索服务未关闭。客户端自带的 `tools` 会被拒绝。上游错误只返回通用的 502 或 429，详细原因写日志。
 
 管理接口用 [readJSON 和 parseForm](http/request.go) 解析请求。解析失败时，辅助函数已写入参数错误响应，调用方应立即返回。成功和失败响应共用 [writeResponse](utils/http.go) 记录指标。公开的 Webhook 触发接口保留独立的请求体限制与 HTTP 状态码。
 
@@ -219,8 +222,8 @@ robot.RobotInfo.Exec ──► 白名单/建档/校验/smartMode
 ### 构建与发布
 
 - [持续集成](.github/workflows/ci.yml) 检查 Go 模块、格式、静态分析和翻译键，运行竞态测试并构建主服务与管理后台。
-- [发布脚本](release.sh) 使用本机 Go 构建 macOS 版本，通过 Docker 和 xgo 交叉编译 Linux 与 Windows 版本。用 `LOCAL_TARGETS` 和 `XGO_TARGETS` 指定目标，空字符串跳过对应类别。归档写入 `release/`。
-- [镜像脚本](docker.sh) 会构建并推送多架构镜像。通过 `BUILD_CONTEXT_ARGS` 指定构建上下文，`BUILD_PROXY_ARGS` 传递构建代理。仅验证本地镜像时使用 [Docker 构建命令](README_ZH.md#-docker-部署)。
+- [发布脚本](release.sh) 使用本机 Go 构建 macOS 版本，通过 Docker 和 xgo 交叉编译 Linux 与 Windows 版本。用 `LOCAL_TARGETS` 和 `XGO_TARGETS` 指定目标，空字符串跳过对应类别。归档写入 `release/`。配置示例、MCP 配置和管理界面从 `HEAD` 导出，已跟踪文件有未提交修改时脚本退出，本地的 `conf/mcp/mcp.json` 除外。
+- [镜像脚本](docker.sh) 会构建并推送多架构镜像。通过 `BUILD_CONTEXT_ARGS` 指定构建上下文，`BUILD_PROXY_ARGS` 传递构建代理，`DOCKER_HUB_PROXY` 指定推送 Docker Hub 的代理，设为空字符串时直连。仅验证本地镜像时使用 [Docker 构建命令](README_ZH.md#-docker-部署)。
 
 ### 回归测试入口
 
@@ -232,7 +235,7 @@ robot.RobotInfo.Exec ──► 白名单/建档/校验/smartMode
 | 平台、命令和菜单 | [平台路由](robot/routing_test.go) · [平台回复](robot/reply_test.go) · [命令分发](robot/command_dispatch_test.go) · [模型菜单](robot/model_menu_test.go) · [服务商优先级与模型回退](utils/llm_test.go) |
 | MCP 与文档处理 | [HTTP 配置](http/mcp_config_test.go) · [MCP 禁用与删除](http/mcp_mutation_test.go) · [对话配置](robot/mcp_config_test.go) · [聊天附件](rag/document_test.go) · [知识库](rag/knowledge_test.go) · [向量检索与重试](rag/qdrant_test.go) |
 | 定时任务与消息 | [平台分发](robot/task_message_test.go) · [聊天操作](robot/cron_command_test.go) · [HTTP 调度](http/cron_test.go) · [注册异常](robot/cron_test.go) |
-| HTTP 与搜索 | [管理接口参数与配置](http/request_test.go) · [指标路由](http/http_test.go) · [Webhook](http/webhook_test.go) · [搜索请求与响应限制](websearch/http_test.go) · [WebRouter 搜索](llm/webrouter_search_test.go) · [网页读取](llm/webrouter_read_test.go) |
+| HTTP 与搜索 | [管理接口参数与配置](http/request_test.go) · [指标路由](http/http_test.go) · [Webhook](http/webhook_test.go) · [OpenAI 兼容接口与 SDK](http/openai_compat_test.go) · [搜索请求与响应限制](websearch/http_test.go) · [WebRouter 搜索](llm/webrouter_search_test.go) · [网页读取](llm/webrouter_read_test.go) |
 
 在仓库根目录运行 `go test ./... -count=1`。七轮全仓回归均有 19 个包含测试的包通过。表格中的逐字节比较属于重构时的一次性验证，常规测试覆盖代表性用例。
 
