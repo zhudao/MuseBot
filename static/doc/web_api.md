@@ -166,7 +166,7 @@ There is **no HTTP endpoint for this on the main API server**. To change a user'
 |-----------|--------|----------|-----------------------------------------------------------------------|
 | prompt    | string | Yes      | Request content, can include commands starting with `/` or plain text |
 | user_id   | string | Yes      | User unique identifier (numeric string)                               |
-| file_name | string | Optional | File name of a document in the request body (`.txt`/`.pdf`/`.csv`/`.html`). Without it, PDF/HTML are detected by magic bytes. See [document doc](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/document.md) |
+| file_name | string | Optional | File name of a document in the request body (`.txt`/`.pdf`/`.docx`/`.xlsx`/`.csv`/`.html`/`.md`). Without it, PDF, HTML, Word and Excel files are detected by content. See [document doc](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/document.md) |
 
 * **Request Body**:
 
@@ -189,6 +189,7 @@ curl -N -X POST --data-binary @notes.txt \
 | `/state` | View current session state and settings                 |
 | `/clear` | Clear all conversation history                          |
 | `/retry` | Retry last question                                     |
+| `/stop`  | Stop the reply or task running for the same `user_id`   |
 | `/photo` | Generate image based on prompt or uploaded image        |
 | `/video` | Generate video based on prompt                          |
 | `/task`  | Let multiple agents, including MCP/skill agents, work  |

@@ -166,7 +166,7 @@
 |---------|--------|----|---------------------------|
 | prompt  | string | 是  | 请求内容，可包含命令（以 `/` 开头）或普通文本 |
 | user_id | string | 是  | 用户唯一标识（数字字符串）             |
-| file_name | string | 否 | 请求体中文档的文件名（`.txt`/`.pdf`/`.csv`/`.html`），不传时按魔数识别 PDF/HTML，详见[文档识别](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/document_ZH.md) |
+| file_name | string | 否 | 请求体中文档的文件名（`.txt`/`.pdf`/`.docx`/`.xlsx`/`.csv`/`.html`/`.md`），不传时按文件内容识别 PDF、HTML、Word 和 Excel，详见[文档识别](https://github.com/yincongcyincong/MuseBot/blob/main/static/doc/document_ZH.md) |
 
 * **请求体**：
 
@@ -190,6 +190,7 @@ curl -N -X POST --data-binary @notes.txt \
 | `/state`   | 查看当前会话状态和设置       |
 | `/clear`   | 清除所有对话历史          |
 | `/retry`   | 重试上一次提问           |
+| `/stop`    | 停止同一 `user_id` 正在生成的回复或任务 |
 | `/photo`   | 根据提示或上传图片生成图像     |
 | `/video`   | 根据提示生成视频          |
 | `/task`    | 让多个代理（包括 MCP 和 Skill 代理）协作完成任务 |

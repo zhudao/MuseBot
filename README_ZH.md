@@ -24,7 +24,7 @@ chatgpt: https://www.bilibili.com/video/BV1RutxzJEGY/
 - 💬 **聊天体验**：LLM 生成期间显示"正在输入"，完成后对消息加 reaction（支持的平台）。
 - 🏗 **轻松部署**：可本地运行或部署到云服务器。
 - 👀 **图像识别**：使用图片与大模型进行交流，详见[文档](static/doc/imageconf_ZH.md)。
-- 📄 **文档识别**：发送 txt/pdf/csv/html 文档提问，媒体按会话存本地，详见[文档](static/doc/document_ZH.md)。
+- 📄 **文档识别**：发送 txt/pdf/docx/xlsx/csv/html/md 文档提问，媒体按会话存本地，详见[文档](static/doc/document_ZH.md)。
 - 🎺 **支持语音**：使用语音与大模型进行交流，详见[文档](static/doc/audioconf_ZH.md)。
 - 🐂 **函数调用**：将MCP协议转换为函数调用，详见[文档](static/doc/functioncall_ZH.md)。
 - 🧩 **Skill**：加载本地 `SKILL.md` 指令并接入统一的 `/task` 工作流，详见[文档](static/doc/skills_ZH.md)。
@@ -200,7 +200,7 @@ docker run -d -v musebot-data:/app/data \
 | **BOT_NAME**                    | Bot 名称                                                                              | MuseBot               |
 | **CHAT_ANY_WHERE_TOKEN**        | ChatAnyWhere 平台 Token                                                               | -                     |
 | **SMART_MODE**                  | 自动检测你想生成什么样的内容，并将多步骤任务自动路由到 `/task`                                                | true                  |
-| **WEB_SEARCH_PROVIDER** | 选择[任务联网搜索](#任务联网搜索)服务 | `default` |
+| **WEB_SEARCH_PROVIDER** | [任务联网搜索](#任务联网搜索)服务，用逗号分隔多个时按顺序回退 | `default` |
 | **SEND_MCP_RES**                | 是否发送mcp的请求结果                                                                        | false                 |
 | **TASK_AUTO_APPROVE**           | 任务工具操作（命令执行、配置修改）自动同意，无需输入 /y 确认                                | false                 |
 | **DEFAULT_MODEL**               | 用户默认使用的文本模型                                                                         | -                     |
@@ -276,6 +276,10 @@ docker run -d -v musebot-data:/app/data \
 ### `/retry`
 
 重试上一次问题。
+
+### `/stop`
+
+停止正在生成的回复或 `/task` 任务。只影响同一会话里你自己发起的请求。
 
 ### `/txt_type /photo_type /video_type /rec_type`
 
@@ -392,7 +396,7 @@ export WEB_SEARCH_PROVIDER=outcrawl
 export OUTCRAWL_API_KEY="your-api-key"
 ```
 
-环境变量 `WEB_SEARCH_PROVIDER` 优先于已保存的 `tools.web_search_provider` 配置。首次安装时也可以传入启动参数 `-web_search_provider=outcrawl`。只有 `default` 会自动切换搜索服务。其他服务缺少必填密钥或请求失败时，会直接向任务返回错误。
+环境变量 `WEB_SEARCH_PROVIDER` 优先于已保存的 `tools.web_search_provider` 配置。首次安装时也可以传入启动参数 `-web_search_provider=outcrawl`。用逗号分隔多个服务即可按顺序回退，例如 `WEB_SEARCH_PROVIDER=tinyfish,olostep,default`：前一个缺少密钥、额度用完或请求失败时，自动尝试下一个，全部失败才向任务返回错误，错误里会列出每个服务的原因。只配置一个服务时，失败直接返回该服务的错误。列表中出现未知服务名时整项配置无效，不会发出任何请求。列表包含 `webrouter` 时启用 `web_read`。
 
 - Parallel 在同一次 `/task` 或 `/mcp` 运行中为各个智能体和重试请求复用同一个匿名会话 ID，匿名调用受服务方限制。
 - Keenable 未配置密钥时按 IP 限流，并[记录查询内容、IP 地址和 User-Agent](https://docs.keenable.ai/authentication#try-it-without-a-key)。

@@ -57,6 +57,7 @@
 
 ### 其它分支
 - **命令/回调**：`ExecCmd`、`handleModelUpdate`、`changeType`/`changeModel`、`cronList`、`deleteChatCrons` 等处理 `/model`、`/mode`、`/cron` 等。
+- **停止生成**：`TalkingPreCheck` 取得对话名额后，按用户和会话登记本轮的取消函数，[停止登记表](robot/stop.go)在释放名额时注销。`/stop` 取消同一用户在同一会话中所有进行中的轮次，被取消的普通对话和 `/task` 不再发送失败提示。
 - **多模态**：`CreatePhoto`（生图）、`CreateVideo`（生视频）、`GetAudioContent`（语音转文字）、`GetVoiceBaseTTS`/`sendVoice`（TTS 回发）、`recPhoto`（识图）。
 - **多智能体**：`sendMultiAgent`根据类型构造 `llm.LLMTaskReq`，调 `ExecuteMcp()` 或 `ExecuteTask()`。
 
@@ -95,9 +96,9 @@
 3. 任务通过 `AgentInfo.ToolSet()` 获取分配给当前步骤的工具。未分配智能体时不携带工具。两种入口都用 `llm.WithTools` 把工具集交给模型。
 4. [OpenAI](llm/openai.go) 和 [Ollama](llm/ollama.go) 负责各自的请求格式和工具消息转换。同步和流式调用共用 `runRounds`，流式分片由 [receiveLLMStream](llm/protocol.go) 处理。内置搜索由 `websearch.Search` 选择服务商。
 
-[搜索入口](websearch/search.go) 统一处理服务商名称、查询长度、超时和响应格式。新增服务商时，在 `providers` 注册并补齐[搜索测试](websearch/search_test.go)。各服务商的配置和密钥见[任务联网搜索](README_ZH.md#任务联网搜索)。
+[搜索入口](websearch/search.go) 统一处理服务商名称、查询长度、超时和响应格式。`ParseProviders` 把逗号分隔的配置解析成有序列表，名称未知时整项拒绝。`Search` 依次调用，每个服务商单独计算 45 秒超时，第一个成功的结果即返回。请求被取消时立即停止，不再尝试后面的服务商。全部失败时用 `errors.Join` 汇总各家的原因。新增服务商时，在 `providers` 注册并补齐[搜索测试](websearch/search_test.go)。各服务商的配置和密钥见[任务联网搜索](README_ZH.md#任务联网搜索)。
 
-选择 `WEB_SEARCH_PROVIDER=webrouter` 时，搜索智能体额外获得 `web_read`。搜索和网页读取共用 [runWebRouter](websearch/webrouter.go)，统一处理命令参数、子进程环境、取消和错误。外层超时为 45 秒，CLI 超时为 40 秒。搜索和读取的标准输出上限分别为 512 KiB 和 4 MiB，返回给模型的网页正文最多 20,000 个字符。
+`WEB_SEARCH_PROVIDER` 的列表包含 `webrouter` 时，搜索智能体额外获得 `web_read`。搜索和网页读取共用 [runWebRouter](websearch/webrouter.go)，统一处理命令参数、子进程环境、取消和错误。外层超时为 45 秒，CLI 超时为 40 秒。搜索和读取的标准输出上限分别为 512 KiB 和 4 MiB，返回给模型的网页正文最多 20,000 个字符。
 
 ### 任务编排（`llm/task.go`，多智能体）
 [ExecuteTask](llm/task.go) 调用 `planTask` 拆分任务，交给 `executePlan` 执行。需要复查时，`reflectTask` 根据结果调整后续步骤，最后由 `summarizeTask` 汇总。联网搜索由规划器按需安排。
@@ -126,7 +127,7 @@ robot.RobotInfo.Exec ──► 白名单/建档/校验/smartMode
 
 ### 附件和知识库
 
-[文档加载器](rag/document.go) 统一选择 TXT、CSV、HTML 和 PDF 解析方式。聊天附件额外接受 HTM，对未知扩展名先判断是否为文本。知识库的首次扫描和目录监听都调用 [loadKnowledgeFile](rag/rag.go)，跳过目录、未支持的格式和已有内容。单个文件解析失败时记录错误并继续扫描。
+[文档加载器](rag/document.go) 统一选择 TXT、Markdown、CSV、HTML、PDF、Word 和 Excel 解析方式。[Office 解析](rag/office.go) 只用标准库读取 zip 和 XML：docx 读 `word/document.xml`，xlsx 按工作簿顺序读取工作表、共享字符串和内联字符串。单个压缩项最多解压 64 MiB，整份文件 128 MiB，提取的文本 4 MiB，超出时报错。`DetectDocumentType` 用压缩包里的 `word/document.xml` 或 `xl/workbook.xml` 识别没有文件名的 Office 文件，扩展名与内容不符时拒绝。聊天附件额外接受 HTM，对未知扩展名先判断是否为文本。知识库的首次扫描和目录监听都调用 [loadKnowledgeFile](rag/rag.go)，跳过目录、未支持的格式和已有内容。单个文件解析失败时记录错误并继续扫描。
 
 [音频转换](utils/audio.go) 中的 `runAudioFFmpeg` 处理标准输入、输出和诊断信息。每种转换保留自己的采样率、编码参数和错误文本。
 
@@ -179,7 +180,7 @@ robot.RobotInfo.Exec ──► 白名单/建档/校验/smartMode
 - **后台发现**（`admin/checkpoint/bot.go`）：
   - 配了 etcd → `InitEtcdRegister` 从 `/services/musebot/` 前缀拉取实例并入库；
   - 未配 etcd → `ManualCheckPoint` 定时对每个 bot 的 `/pong` 做批量健康检查，写入 `BotMap`（online/offline）。
-- **后台请求转发**（`admin/controller/bot.go`）：`botProxy` 负责查找机器人、构造请求和处理错误。`forward` 只转发响应体。需要解析内容的处理器调用 `request` 并关闭响应体。SSE 单独处理。
+- **后台请求转发**（`admin/controller/bot.go`）：`botProxy` 负责查找机器人、构造请求和处理错误。`forward` 只转发响应体。需要解析内容的处理器调用 `request` 并关闭响应体。SSE 单独处理。拼接到转发地址里的查询参数一律用 `url.QueryEscape` 转义，避免名称或文件名里的 `+`、`&`、`#` 改变参数，回归入口见[后台代理](admin/controller/proxy_test.go)。
 - **后台控制**（`admin/controller/bot.go`）：通过 HTTP 反向调用各主服务的接口，实现远程 CreateBot/Restart/Stop、配置/MCP 下发、用户与记录查询、日志拉取、`/communicate` 转发（SSE）。
 
 <a id="configuration"></a>
@@ -232,10 +233,10 @@ robot.RobotInfo.Exec ──► 白名单/建档/校验/smartMode
 | 模型请求 | [流式与同步回放](llm/tool_replay_test.go) · [轮数和输出限制](llm/interaction_limits_test.go) · [模型切换](llm/failover_test.go) · [提示词构造](llm/llm_test.go) · [任务规划](llm/task_test.go) |
 | 工具声明、回放和后台转发 | [模型协议](mcpclient/client_test.go) · [内置工具](conf/builtin_tools_test.go) · [工具快照](conf/tools_conf_test.go) · [消息回放](llm/tool_replay_test.go) · [OpenAI 与 Ollama](llm/provider_contract_test.go) · [后台代理](admin/controller/proxy_test.go) |
 | 配置、查询和音频 | [环境变量](conf/env_conf_test.go) · [运行时配置重载](conf/overrides_test.go) · [启动优先级与落盘](conf/startup_conf_test.go) · [命令行展示](http/config_fields_test.go) · [后台展示](admin/controller/config_fields_test.go) · [SQLite 查询](db/query_test.go) · [音频管道](utils/audio_conversion_test.go) |
-| 平台、命令和菜单 | [平台路由](robot/routing_test.go) · [平台回复](robot/reply_test.go) · [命令分发](robot/command_dispatch_test.go) · [模型菜单](robot/model_menu_test.go) · [服务商优先级与模型回退](utils/llm_test.go) |
-| MCP 与文档处理 | [HTTP 配置](http/mcp_config_test.go) · [MCP 禁用与删除](http/mcp_mutation_test.go) · [对话配置](robot/mcp_config_test.go) · [聊天附件](rag/document_test.go) · [知识库](rag/knowledge_test.go) · [向量检索与重试](rag/qdrant_test.go) |
+| 平台、命令和菜单 | [平台路由](robot/routing_test.go) · [平台回复](robot/reply_test.go) · [命令分发](robot/command_dispatch_test.go) · [停止生成](robot/stop_test.go) · [模型菜单](robot/model_menu_test.go) · [服务商优先级与模型回退](utils/llm_test.go) |
+| MCP 与文档处理 | [HTTP 配置](http/mcp_config_test.go) · [MCP 禁用与删除](http/mcp_mutation_test.go) · [对话配置](robot/mcp_config_test.go) · [聊天附件](rag/document_test.go) · [Word 与 Excel](rag/office_test.go) · [知识库](rag/knowledge_test.go) · [向量检索与重试](rag/qdrant_test.go) |
 | 定时任务与消息 | [平台分发](robot/task_message_test.go) · [聊天操作](robot/cron_command_test.go) · [HTTP 调度](http/cron_test.go) · [注册异常](robot/cron_test.go) |
-| HTTP 与搜索 | [管理接口参数与配置](http/request_test.go) · [指标路由](http/http_test.go) · [Webhook](http/webhook_test.go) · [OpenAI 兼容接口与 SDK](http/openai_compat_test.go) · [搜索请求与响应限制](websearch/http_test.go) · [WebRouter 搜索](llm/webrouter_search_test.go) · [网页读取](llm/webrouter_read_test.go) |
+| HTTP 与搜索 | [管理接口参数与配置](http/request_test.go) · [指标路由](http/http_test.go) · [Webhook](http/webhook_test.go) · [OpenAI 兼容接口与 SDK](http/openai_compat_test.go) · [搜索请求与响应限制](websearch/http_test.go) · [搜索服务回退](websearch/failover_test.go) · [WebRouter 搜索](llm/webrouter_search_test.go) · [网页读取](llm/webrouter_read_test.go) |
 
 在仓库根目录运行 `go test ./... -count=1`。七轮全仓回归均有 19 个包含测试的包通过。表格中的逐字节比较属于重构时的一次性验证，常规测试覆盖代表性用例。
 

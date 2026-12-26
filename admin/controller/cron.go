@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	adminUtils "github.com/yincongcyincong/MuseBot/admin/utils"
@@ -30,7 +31,7 @@ func ListCrons(w http.ResponseWriter, r *http.Request) {
 	}
 
 	targetURL := strings.TrimSuffix(botInfo.Address, "/") +
-		fmt.Sprintf("/cron/list?page=%s&page_size=%s&name=%s", r.FormValue("page"), r.FormValue("page_size"), r.FormValue("name"))
+		fmt.Sprintf("/cron/list?page=%s&page_size=%s&name=%s", url.QueryEscape(r.FormValue("page")), url.QueryEscape(r.FormValue("page_size")), url.QueryEscape(r.FormValue("name")))
 
 	resp, err := adminUtils.GetCrtClient(botInfo).Do(GetRequest(ctx, http.MethodGet, targetURL, bytes.NewBuffer(nil)))
 	if err != nil {
@@ -145,7 +146,7 @@ func DeleteCron(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.FormValue("cron_id")
 
-	targetURL := strings.TrimSuffix(botInfo.Address, "/") + "/cron/delete?id=" + id
+	targetURL := strings.TrimSuffix(botInfo.Address, "/") + "/cron/delete?id=" + url.QueryEscape(id)
 
 	resp, err := adminUtils.GetCrtClient(botInfo).Do(GetRequest(ctx, http.MethodGet, targetURL, bytes.NewBuffer(nil)))
 	if err != nil {
