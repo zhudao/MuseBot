@@ -145,6 +145,12 @@ robot.RobotInfo.Exec ──► 白名单/建档/校验/smartMode
 | [`webhooks`](db/webhook.go) | 触发凭据摘要、目标和提示词模板 | `InsertWebhook` / `GetWebhookByTokenHash` |
 | [`task_runs`](db/task_runs.go) | 任务状态、执行步骤与事件 | `InsertTaskRun` / `GetTaskRunByRunID` |
 
+`users` 和 `records` 除总量 `token` 外还分别累计 `prompt_token`、`completion_token`。拆分来自服务商返回的用量，只用于统计展示，额度仍按总量扣减。生图、语音等按固定值计费的部分只计入总量。历史数据的拆分为 0。
+
+**表结构升级。** 主服务的表结构定义在 [db/schema.go](db/schema.go)，后台的在 [admin/db/db.go](admin/db/db.go)，两者都在启动时交给 [migrate.Upgrade](db/migrate/migrate.go)。它按声明补建缺失的表、列和索引，把 MySQL 老版本的 `user_id` 整数列和 `TEXT` 正文列改成当前类型，并把放错表的同名索引移回原表。每一步执行前先检查当前状态，所以重复启动不会再改动。SQLite 的全部改动放在一个事务里，失败时整体回滚；需要改已有表时先用 `VACUUM INTO` 在数据库旁写一份 `.bak-时间戳` 备份，全新的库不备份。MySQL 的 DDL 不能回滚，每一步失败后会重新检查结果，已经生效的步骤不会让启动失败，再次启动会从未完成的步骤继续。后台从 v1.0.26 之前的 `users` 表升级时，会把管理员账号复制到 `admin_users`，原表保留。
+
+新增列时，在 `Columns` 里加一行，并给出带默认值的定义。修改类型时，在 `Retypes` 里写明旧类型。[db/testdata/legacy](db/testdata/legacy) 和 [admin/db/testdata/legacy](admin/db/testdata/legacy) 保存了每个发布版本的建表语句，升级测试会逐个建库、写入旧数据、升级，再跑一遍当前的读写路径。
+
 用户和记录的列表与计数分别复用 `userFilter` 和 `recordFilter`。`db/query.go` 统一处理分页与按时间分组的统计。用户统计按用户 ID 去重，记录统计按行计数。
 
 请求上下文里的用户信息通过 `db.GetCtxUserInfo(ctx)` 取用（贯穿 llm 层选择模型/配置）。
@@ -168,7 +174,7 @@ robot.RobotInfo.Exec ──► 白名单/建档/校验/smartMode
 - 运维：`/metrics`、`/pong`（健康检查）、`/dashboard`、`/image`
 - OpenAI 兼容：`/v1/chat/completions`、`/v1/models`
 
-[OpenAI 兼容接口](http/openai_compat.go) 不走管理接口的本机限制，改用 `openai_api_keys` 中的 Bearer 密钥鉴权，未配置密钥时返回 404。每个密钥对应用户 `openai_api:<名称>`，沿用该用户的服务商、额度（`token_per_user`）和并发上限（`max_user_chat`），请求里的 `model` 只覆盖本次的文本模型。[llm.Complete](llm/completion.go) 只发送客户端传入的消息，不拼接服务端历史、长期记忆、人设和知识库，也不写聊天记录。工具只开放内置 `web_search`，需要 `use_tools` 且搜索服务未关闭。客户端自带的 `tools` 会被拒绝。上游错误只返回通用的 502 或 429，详细原因写日志。
+[OpenAI 兼容接口](http/openai_compat.go) 不走管理接口的本机限制，改用 `openai_api_keys` 中的 Bearer 密钥鉴权，未配置密钥时返回 404。每个密钥对应用户 `openai_api:<名称>`，沿用该用户的服务商、额度（`token_per_user`）和并发上限（`max_user_chat`），请求里的 `model` 只覆盖本次的文本模型。[llm.Complete](llm/completion.go) 只发送客户端传入的消息，不拼接服务端历史、长期记忆、人设和知识库，也不写聊天记录。工具只开放内置 `web_search`，需要 `use_tools` 且搜索服务未关闭。客户端自带的 `tools` 会被拒绝。多段 `content`（文本与 `image_url`）原样透传。`usage` 的输入和输出 token 由各客户端从服务商响应中累加到 `LLM.usage`。上游错误只返回通用的 502 或 429，详细原因写日志。
 
 管理接口用 [readJSON 和 parseForm](http/request.go) 解析请求。解析失败时，辅助函数已写入参数错误响应，调用方应立即返回。成功和失败响应共用 [writeResponse](utils/http.go) 记录指标。公开的 Webhook 触发接口保留独立的请求体限制与 HTTP 状态码。
 
@@ -232,6 +238,7 @@ robot.RobotInfo.Exec ──► 白名单/建档/校验/smartMode
 |---|---|
 | 模型请求 | [流式与同步回放](llm/tool_replay_test.go) · [轮数和输出限制](llm/interaction_limits_test.go) · [模型切换](llm/failover_test.go) · [提示词构造](llm/llm_test.go) · [任务规划](llm/task_test.go) |
 | 工具声明、回放和后台转发 | [模型协议](mcpclient/client_test.go) · [内置工具](conf/builtin_tools_test.go) · [工具快照](conf/tools_conf_test.go) · [消息回放](llm/tool_replay_test.go) · [OpenAI 与 Ollama](llm/provider_contract_test.go) · [后台代理](admin/controller/proxy_test.go) |
+| 数据库升级 | [主服务历史版本](db/upgrade_test.go) · [后台历史版本](admin/db/upgrade_test.go) · [升级步骤与回滚](db/migrate/migrate_test.go) |
 | 配置、查询和音频 | [环境变量](conf/env_conf_test.go) · [运行时配置重载](conf/overrides_test.go) · [启动优先级与落盘](conf/startup_conf_test.go) · [命令行展示](http/config_fields_test.go) · [后台展示](admin/controller/config_fields_test.go) · [SQLite 查询](db/query_test.go) · [音频管道](utils/audio_conversion_test.go) |
 | 平台、命令和菜单 | [平台路由](robot/routing_test.go) · [平台回复](robot/reply_test.go) · [命令分发](robot/command_dispatch_test.go) · [停止生成](robot/stop_test.go) · [模型菜单](robot/model_menu_test.go) · [服务商优先级与模型回退](utils/llm_test.go) |
 | MCP 与文档处理 | [HTTP 配置](http/mcp_config_test.go) · [MCP 禁用与删除](http/mcp_mutation_test.go) · [对话配置](robot/mcp_config_test.go) · [聊天附件](rag/document_test.go) · [Word 与 Excel](rag/office_test.go) · [知识库](rag/knowledge_test.go) · [向量检索与重试](rag/qdrant_test.go) |
@@ -240,4 +247,4 @@ robot.RobotInfo.Exec ──► 白名单/建档/校验/smartMode
 
 在仓库根目录运行 `go test ./... -count=1`。七轮全仓回归均有 19 个包含测试的包通过。表格中的逐字节比较属于重构时的一次性验证，常规测试覆盖代表性用例。
 
-**验证边界。** 测试使用本地 HTTP 服务、临时文件、SQLite 和模拟命令。没有逐个平台向真实用户发送消息，也未验证线上模型、搜索服务、外部向量库、MySQL 实例和实际 FFmpeg 编码器。
+**验证边界。** 测试使用本地 HTTP 服务、临时文件、SQLite 和模拟命令。没有逐个平台向真实用户发送消息，也未验证线上模型、搜索服务、外部向量库和实际 FFmpeg 编码器。MySQL 升级测试默认跳过，设置 `MUSEBOT_TEST_MYSQL_DSN=user:pass@tcp(host:port)/` 后会对每个历史版本建临时库运行。

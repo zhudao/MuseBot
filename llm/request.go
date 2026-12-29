@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/yincongcyincong/MuseBot/conf"
+	"github.com/yincongcyincong/MuseBot/db"
 	"github.com/yincongcyincong/MuseBot/logger"
 	"github.com/yincongcyincong/MuseBot/metrics"
 )
@@ -31,13 +32,23 @@ func (s *LLMToolState) completeCalls(ctx context.Context, l *LLM, calls []LLMToo
 	return "", true, s.execute(ctx, l)
 }
 
-func (l *LLM) recordCompletion(start time.Time, choices, tokens int) error {
+func (l *LLM) recordCompletion(start time.Time, choices int, usage tokenUsage) error {
 	metrics.APIRequestDuration.WithLabelValues(l.Model).Observe(time.Since(start).Seconds())
 	if choices == 0 {
 		return errors.New("response is empty")
 	}
-	l.Cs.Token += tokens
+	l.addUsage(usage)
 	return nil
+}
+
+func (l *LLM) addUsage(usage tokenUsage) {
+	l.Cs.Token += usage.Total
+	l.Cs.PromptToken += usage.Prompt
+	l.Cs.CompletionToken += usage.Completion
+}
+
+func (l *LLM) TokenUsage() db.TokenUsage {
+	return db.TokenUsage{Total: l.Cs.Token, Prompt: l.Cs.PromptToken, Completion: l.Cs.CompletionToken}
 }
 
 func (s *LLMToolState) streamRound(ctx context.Context, l *LLM, start time.Time, next func() (LLMStreamChunk, error)) (bool, error) {

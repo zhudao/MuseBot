@@ -194,7 +194,7 @@ func OpenAIChatCompletions(w http.ResponseWriter, r *http.Request) {
 			writeOpenAIUpstreamError(w, r, err)
 			return
 		}
-		recordOpenAIUsage(r, user.UserId, result.Tokens)
+		recordOpenAIUsage(r, user.UserId, result)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(openai.ChatCompletionResponse{
 			ID: id, Object: "chat.completion", Created: created, Model: result.Model,
@@ -202,7 +202,7 @@ func OpenAIChatCompletions(w http.ResponseWriter, r *http.Request) {
 				Message:      openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant, Content: result.Content},
 				FinishReason: openai.FinishReasonStop,
 			}},
-			Usage: openai.Usage{TotalTokens: result.Tokens},
+			Usage: openAIUsage(result),
 		})
 		return
 	}
@@ -266,23 +266,32 @@ func streamOpenAICompletion(ctx context.Context, w http.ResponseWriter, r *http.
 		return
 	}
 	model = result.Model
-	recordOpenAIUsage(r, completion.UserID, result.Tokens)
+	recordOpenAIUsage(r, completion.UserID, result)
 	if !started {
 		write(delta(result.Content))
 	}
 	write(openai.ChatCompletionStreamResponse{Choices: []openai.ChatCompletionStreamChoice{{FinishReason: openai.FinishReasonStop}}})
 	if includeUsage {
-		write(openai.ChatCompletionStreamResponse{Choices: []openai.ChatCompletionStreamChoice{}, Usage: &openai.Usage{TotalTokens: result.Tokens}})
+		write(openai.ChatCompletionStreamResponse{Choices: []openai.ChatCompletionStreamChoice{}, Usage: new(openAIUsage(result))})
 	}
 	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 	flusher.Flush()
 }
 
-func recordOpenAIUsage(r *http.Request, userID string, tokens int) {
-	if tokens <= 0 {
+func openAIUsage(result *llm.CompletionResult) openai.Usage {
+	return openai.Usage{
+		PromptTokens:     result.PromptTokens,
+		CompletionTokens: result.CompletionTokens,
+		TotalTokens:      result.Tokens,
+	}
+}
+
+func recordOpenAIUsage(r *http.Request, userID string, result *llm.CompletionResult) {
+	if result.Tokens <= 0 {
 		return
 	}
-	if err := db.AddToken(userID, tokens); err != nil {
+	usage := db.TokenUsage{Total: result.Tokens, Prompt: result.PromptTokens, Completion: result.CompletionTokens}
+	if err := db.AddTokenUsage(userID, usage); err != nil {
 		logger.ErrorCtx(r.Context(), "add OpenAI API token usage fail", "err", err)
 	}
 }
